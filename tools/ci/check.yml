@@ -2,7 +2,7 @@
 # It lives here because the account that wrote it can't push workflow files: move it to .github/workflows/check.yml.
 # @orcie/plugin-sdk isn't on npm yet, so this checks out automapal/orcie, builds the SDK there, and runs
 # tools/check-all.mjs: it packs each folder and runs checkPackage, the same check Orcie runs at install, then each
-# folder's own `npm test` if it has one, and writes dist/index.json, the store's list (tools/build-index.mjs).
+# folder's own `npm test` if it has one, and writes dist/index.json, the store's index of signed versions (tools/build-index.mjs, plugin-store.md §2.2).
 # Actions are pinned to full commit shas so a moved tag can't run other code.
 name: check
 

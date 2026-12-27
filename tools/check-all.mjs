@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { writeIndex } from "./build-index.mjs";
+import { listed, writeIndex } from "./build-index.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const orcieDir = resolve(process.env.ORCIE_DIR ?? join(root, "..", "orcie"));
@@ -24,7 +24,8 @@ if (!existsSync(sdkEntry)) {
   console.error(`can't find the plugin SDK at ${sdkEntry}.\nSet ORCIE_DIR to an Orcie checkout and build it: npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk`);
   process.exit(2);
 }
-const { checkPackage } = await import(pathToFileURL(sdkEntry).href);
+const sdk = await import(pathToFileURL(sdkEntry).href);
+const { checkPackage } = sdk;
 
 // Files a plugin folder may have that don't go in the package.
 const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/];
@@ -132,8 +133,9 @@ for (const folder of wanted.length ? wanted : folders) {
 }
 // The store index, from the packages just checked. Only on a full run, so the index never leaves a folder out. [automapal-orcie-fe-3]
 if (!failed && !wanted.length) {
-  const { index, problems } = writeIndex({ root, folders, checkPackage });
+  const { index, problems, notes } = writeIndex({ root, folders, sdk });
+  for (const n of notes) console.log(`note ${n}`);
   for (const p of problems) { console.error(`FAIL ${p}`); failed++; }
-  if (!problems.length) console.log(`ok   dist/index.json: ${index.plugins.map((p) => `${p.id} ${p.version}`).join(", ")}`);
+  if (!problems.length) console.log(`ok   dist/index.json: seq ${index.seq}, ${listed(index)}`);
 }
 if (failed) { console.error(`${failed} problem(s)`); process.exit(1); }
