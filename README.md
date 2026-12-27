@@ -15,6 +15,7 @@ There are two kinds of plugin (design: automapal/orcie#1440):
 |---|---|
 | [`plugins/hello-notify`](plugins/hello-notify) | The example from the guide: a notification channel that writes each notice to its log. |
 | [`plugins/webhook-notify`](plugins/webhook-notify) | A notification channel that POSTs each notice as JSON to a URL the owner sets at approval. |
+| [`plugins/slack-notify`](plugins/slack-notify) | The official Slack channel: posts each notice to a Slack incoming webhook the owner sets. |
 
 ## Add a plugin
 
