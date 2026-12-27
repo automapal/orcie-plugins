@@ -29,7 +29,7 @@ There are two kinds of plugin (design: automapal/orcie#1440):
    node tools/check-all.mjs <name>
    ```
 
-   It packs the folder into `dist/<name>.orcieplugin` and runs the same check Orcie runs at install. Set `ORCIE_DIR` if your checkout is somewhere else.
+   It packs the folder into `dist/<name>.orcieplugin` and runs the same check Orcie runs at install. Set `ORCIE_DIR` if your checkout is somewhere else. It needs only Node 20.11 or later, not `tar`, so it gives the same package on Linux, macOS and Windows.
 6. Add a row to the table above and open a PR. CI (`.github/workflows/check.yml`, for now in `tools/ci/check.yml`) checks every folder on each PR.
 
 Plugins here start as plain Node 20 with no dependencies, so the package is just the files in the folder.
