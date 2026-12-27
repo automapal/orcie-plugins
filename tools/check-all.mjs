@@ -4,7 +4,8 @@
 //   node tools/check-all.mjs            # every folder
 //   node tools/check-all.mjs hello-notify
 //
-// For each folder it also runs `node try.mjs` if there is one. Tests for try.mjs: node --test tools/test/*.test.mjs
+// For each folder it also runs `node try.mjs` if there is one. When every folder passes, it writes dist/index.json, the
+// store's list (tools/build-index.mjs). Tests for the tools: node --test tools/test/*.test.mjs
 //
 // The SDK isn't on npm yet, so this loads it from an Orcie checkout: ORCIE_DIR (default ../orcie), built with
 //   npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk
@@ -14,6 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
+import { listed, writeIndex } from "./build-index.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const orcieDir = resolve(process.env.ORCIE_DIR ?? join(root, "..", "orcie"));
@@ -22,7 +24,8 @@ if (!existsSync(sdkEntry)) {
   console.error(`can't find the plugin SDK at ${sdkEntry}.\nSet ORCIE_DIR to an Orcie checkout and build it: npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk`);
   process.exit(2);
 }
-const { checkPackage } = await import(pathToFileURL(sdkEntry).href);
+const sdk = await import(pathToFileURL(sdkEntry).href);
+const { checkPackage } = sdk;
 
 // Files a plugin folder may have that don't go in the package.
 const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/];
@@ -127,5 +130,12 @@ for (const folder of wanted.length ? wanted : folders) {
       console.log(`ok   plugins/${folder}: npm test`);
     } catch { fail("npm test failed"); }
   }
+}
+// The store index, from the packages just checked. Only on a full run, so the index never leaves a folder out. [automapal-orcie-fe-3]
+if (!failed && !wanted.length) {
+  const { index, problems, notes } = writeIndex({ root, folders, sdk });
+  for (const n of notes) console.log(`note ${n}`);
+  for (const p of problems) { console.error(`FAIL ${p}`); failed++; }
+  if (!problems.length) console.log(`ok   dist/index.json: seq ${index.seq}, ${listed(index)}`);
 }
 if (failed) { console.error(`${failed} problem(s)`); process.exit(1); }

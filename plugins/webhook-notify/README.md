@@ -1,6 +1,8 @@
 # webhook-notify
 
-A notification channel (`webhook`, channel "Webhook") that POSTs each notice as JSON to a URL the workspace owner sets. Use it to send Orcie's notices to your own service, a chat tool's incoming webhook, or an automation tool. [简体中文](README.zh-CN.md)
+A notification channel (`webhook`, channel "Webhook") that POSTs each notice as JSON to a URL the workspace owner sets. [简体中文](README.zh-CN.md)
+
+Use it to send Orcie's notices to your own service, a chat tool's incoming webhook, or an automation tool.
 
 ## What the receiver gets
 
