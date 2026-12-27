@@ -1,0 +1,66 @@
+# Publishes the store on every merge to main (automapal/orcie#1538 §4.3, plugin-store.md §2). [automapal-orcie-frontend]
+# INACTIVE: it sits next to check.yml and does nothing until the owner moves it to .github/workflows/release.yml (plugin-store.md §9,
+# choice 2). Before that, the owner makes the index key (an Ed25519 key pair), adds the private half as the ORCIE_INDEX_KEY secret and
+# its kid as the ORCIE_INDEX_KID variable, and gives Orcie servers the public half. Without the secret it still makes the version
+# releases but skips signing with a note, so the store release keeps its last signed index.
+# It checks the merge the way check.yml does, then tools/release.mjs creates each new <id>-v<version> release with the package and
+# its .sig, replaces a .sig that was counter-signed, rebuilds the index with seq + 1 over the store release's index.json, signs it
+# and replaces the store release's index.json and index.json.sig. Actions are pinned to full commit shas.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One run at a time, never cancelled: each run reads the index the one before it published.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: plugins-repo
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: automapal/orcie
+          ref: main
+          path: orcie
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: orcie/package-lock.json
+      - name: Build the plugin SDK
+        working-directory: orcie
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build -w @orcie/contract -w @orcie/plugin-sdk
+      - name: Check every plugin and pack dist/
+        working-directory: plugins-repo
+        env:
+          ORCIE_DIR: ${{ github.workspace }}/orcie
+          BASE: ${{ github.event.before }}
+        run: |
+          case "$BASE" in 0000000000000000000000000000000000000000|"") BASE=HEAD;; esac
+          node tools/check-all.mjs --base "$BASE"
+      - name: Publish the releases and the signed index
+        working-directory: plugins-repo
+        env:
+          ORCIE_DIR: ${{ github.workspace }}/orcie
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          # The only step that sees the key. An unset secret is "", and release.mjs then skips signing.
+          ORCIE_INDEX_KEY: ${{ secrets.ORCIE_INDEX_KEY }}
+          ORCIE_INDEX_KID: ${{ vars.ORCIE_INDEX_KID }}
+        run: node tools/release.mjs

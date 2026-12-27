@@ -40,10 +40,19 @@
 
    它把文件夹打包成 `dist/<名称>.orcieplugin`，运行与 Orcie 安装时相同的检查，如果文件夹中有 `try.mjs`，还会运行 `node try.mjs`。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上都能同样运行。只有使用与 CI 相同的 Node 版本（Node 22）时，包的字节和 sha256 才会一致：不同版本的 zlib 可能压缩得不一样。
 
-   README 标题下的第一段是插件在商店中的简介（`summary.en`；README.zh-CN.md 的第一段是 `summary["zh-CN"]`），所以请写成一两句纯文本，最多 200 个字符。不指定文件夹时，`check-all.mjs` 还会写出 `dist/index.json`，即商店的索引（plugin-store.md §2.2）。索引只列出已签名的版本：插件文件夹里有 `releases/<version>.sig` 的版本才算已签名，且每个 `.sig` 都必须由该文件夹 `author.json` 中的密钥签名。每个插件包含简介、其清单申请的类别和权限、源码文件夹、`authorKey`，以及最多 20 个版本（最新的在前），每个版本带 URL、sha256、大小和 `.sig`。未签名的版本只会被提示。合并时，CI 运行 `node tools/build-index.mjs --previous <已发布的 index.json>`，使 `seq` 递增并保留旧版本的条目；`--now <ISO 时间>` 固定时间，`--base-url https://mirror.example/download/` 让 URL 指向镜像。 在 PR 上，CI 还会运行 `node tools/check-all.mjs --base origin/main`（plugin-store.md §4.3，`tools/check-release.mjs`）：每个 `.sig` 都必须签署由 PR 源码重新打包出的包；只有清单中的版本可以新增 `.sig`，且须按已发布的 `.sig` 符合 §4.2 的版本规则（撤下的版本不能再发布）；发布后 `author.json` 的密钥和 id 不能更改；已发布的 `.sig` 只能新增 Orcie 的副签名。`releases/` 和 `author.json` 不会打进包里。
+   README 标题下的第一段是插件在商店中的简介（`summary.en`；README.zh-CN.md 的第一段是 `summary["zh-CN"]`），所以请写成一两句纯文本，最多 200 个字符。不指定文件夹时，`check-all.mjs` 还会写出 `dist/index.json`，即商店的索引（plugin-store.md §2.2）。索引只列出已签名的版本：插件文件夹里有 `releases/<version>.sig` 的版本才算已签名，且每个 `.sig` 都必须由该文件夹 `author.json` 中的密钥签名。每个插件包含简介、其清单申请的类别和权限、源码文件夹、`authorKey`，以及最多 20 个版本（最新的在前），每个版本带 URL、sha256、大小和 `.sig`。未签名的版本只会被提示。合并时，`tools/release.mjs` 以已发布的 index.json 作为 `--previous` 构建索引，使 `seq` 递增并保留旧版本的条目（见下文“发布”）；使用 `tools/build-index.mjs` 时，`--now <ISO 时间>` 固定时间，`--base-url https://mirror.example/download/` 让 URL 指向镜像。 在 PR 上，CI 还会运行 `node tools/check-all.mjs --base origin/main`（plugin-store.md §4.3，`tools/check-release.mjs`）：每个 `.sig` 都必须签署由 PR 源码重新打包出的包；只有清单中的版本可以新增 `.sig`，且须按已发布的 `.sig` 符合 §4.2 的版本规则（撤下的版本不能再发布）；发布后 `author.json` 的密钥和 id 不能更改；已发布的 `.sig` 只能新增 Orcie 的副签名。`releases/` 和 `author.json` 不会打进包里。
 6. 在上面的表格中加一行，然后提交 PR。CI（`.github/workflows/check.yml`，目前暂放在 `tools/ci/check.yml`）会在每个 PR 上检查所有文件夹。
 
 这里的插件目前都是没有依赖的普通 Node 20 代码，所以插件包就是文件夹中的文件。
+
+## 发布
+
+每次合并到 main 时，`tools/ci/release.yml`（目前未启用：所有者启用时会把它移到 `.github/workflows/release.yml`）像 check.yml 一样检查这次合并，然后运行 `node tools/release.mjs`。对每个 `releases/<version>.sig`，它确保发布 `<id>-v<version>` 包含 `<id>-<version>.orcieplugin` 和 `<id>-<version>.sig`：清单中的新版本会用 CI 重新打包出的包创建发布；已发布的包不会再次上传，其 `.sig` 资源只在 `.sig` 变化时被替换。然后它在 `store` 发布的 index.json 之上重建索引，使 `seq` 加一，签名后替换 `store` 发布中的 `index.json` 和 `index.json.sig`。它会在上传任何内容之前完成所有检查并构建好索引。没有 `ORCIE_INDEX_KEY` 密钥时，它会输出一条提示并跳过签名，store 发布保持不变。
+
+- `node tools/sign-index.mjs [--kid <kid>] [--index dist/index.json]` 写出 `index.json.sig`（plugin-store.md §2.3）：`{"v":1,"kid":…,"sig":…}`，即对 `orcie-plugin-index/v1\n<seq>\n<字节的 sha256>` 的 Ed25519 签名。密钥是 PKCS#8 PEM 格式的 Ed25519 私钥，只从 `ORCIE_INDEX_KEY`（PEM 文本）或 `ORCIE_INDEX_KEY_FILE`（文件路径）读取，绝不从命令行读取；kid 来自 `--kid` 或 `ORCIE_INDEX_KID`。
+- `node tools/countersign.mjs <folder> [--version <v> --package <file>] [--kid <kid>]` 在审核后用 SDK 的 `countersignPackage` 给 `releases/<version>.sig` 加上 Orcie 的副签名。包及其字节和 sha256 保持不变；会先检查作者的签名。密钥来自 `ORCIE_COUNTERSIGN_KEY` 或 `ORCIE_COUNTERSIGN_KEY_FILE`。请在 PR 中提交修改后的 `.sig`；合并后会替换发布中的 `.sig`。
+
+所有者的步骤（plugin-store.md §9，选项 2）：生成索引密钥对，把私钥添加为 `ORCIE_INDEX_KEY` 密钥、把其 kid 添加为 `ORCIE_INDEX_KID` 变量，把公钥（sign-index 会输出）交给 Orcie 服务器，并把 `tools/ci/release.yml` 移到 `.github/workflows/`。本仓库不提交任何密钥；测试使用一次性密钥。
 
 ## 参与贡献
 
@@ -51,4 +60,4 @@
 
 采用 Apache-2.0 许可证。
 
-[automapal-orcie-lead] [automapal-orcie-be] [automapal-orcie-fe-2]
+[automapal-orcie-lead] [automapal-orcie-be] [automapal-orcie-fe-2] [automapal-orcie-frontend]
