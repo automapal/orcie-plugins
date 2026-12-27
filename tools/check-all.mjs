@@ -1,4 +1,4 @@
-// Packs every plugins/<name>/ folder into dist/<id>-<version>.orcieplugin and checks it with @orcie/plugin-sdk, the same
+// Packs every plugins/<name>/ folder into dist/<name>.orcieplugin and checks it with @orcie/plugin-sdk, the same
 // check Orcie runs at install. Then runs `npm test` in each folder that has a package.json with a test script.
 //
 //   node tools/check-all.mjs            # every folder
@@ -82,7 +82,14 @@ for (const w of wanted) if (!folders.includes(w)) { console.error(`no folder plu
 
 const dist = join(root, "dist");
 mkdirSync(dist, { recursive: true });
-const ids = new Map();
+// The id each folder's manifest claims, read from every folder even when only some are named, so
+// `check-all.mjs <name>` catches a copied id the same way the full CI run does. [automapal-orcie-fe-2]
+const idFolders = new Map();
+for (const f of folders) {
+  let id;
+  try { id = JSON.parse(readFileSync(join(pluginsDir, f, "orcie-plugin.json"), "utf8")).id; } catch { continue; }
+  if (typeof id === "string") idFolders.set(id, [...(idFolders.get(id) ?? []), f]);
+}
 let failed = 0;
 for (const folder of wanted.length ? wanted : folders) {
   const dir = join(pluginsDir, folder);
@@ -100,8 +107,8 @@ for (const folder of wanted.length ? wanted : folders) {
     continue;
   }
   const { id, version } = r.manifest;
-  if (ids.has(id)) { fail(`id "${id}" is also used by plugins/${ids.get(id)}`); continue; }
-  ids.set(id, folder);
+  const others = (idFolders.get(id) ?? []).filter((f) => f !== folder);
+  if (others.length) { fail(`id "${id}" is also used by ${others.map((f) => `plugins/${f}`).join(", ")}`); continue; }
   console.log(`ok   plugins/${folder}: ${id} ${version}, ${r.files.length} files (${files.join(", ")}), sha256 ${r.digest.slice(0, 12)}`);
 
   const pkgPath = join(dir, "package.json");

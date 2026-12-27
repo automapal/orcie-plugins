@@ -19,6 +19,11 @@
 
 1. 阅读[编写你的第一个插件](https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.zh-CN.md)。大约需要 25 分钟，其中讲解了清单文件和通信协议。
 2. 新建文件夹 `plugins/<名称>/`，根目录放 `orcie-plugin.json` 和它指定的入口文件。清单中的 `id` 不能与本仓库已有的插件重复，以后也不能更改。
+
+   如果从 `plugins/hello-notify` 复制而来，请修改以下内容，否则副本会在 id 检查中失败，或者注册清单里没有列出的端口（宿主会拒绝）：
+   - `orcie-plugin.json`：`id`、`name`、`author`，以及 `ports.notify` 下的 `id` 和 `label`。
+   - `main.js`：`register` 调用中的 `id` 和 `label`、`notify.send` 中的 `id !== "notes"` 检查，以及 `hello:` 日志文字。
+   - `try.mjs`：`pluginId`，以及 `notify.send` 消息中的 `id`。
 3. 文件夹中的所有文件都会打进插件包，只有以下文件留在仓库中：`README*.md`、`try.mjs`、`test/`、`package.json`、`package-lock.json`、`node_modules/`。
 4. 如果插件有测试，请添加带 `test` 脚本的 `package.json`。CI 会在该文件夹中运行 `npm test`。
 5. 按 CI 的方式检查。插件 SDK 还没有发布到 npm，所以要在本仓库旁边检出 Orcie 并构建：
@@ -40,4 +45,4 @@
 
 采用 Apache-2.0 许可证。
 
-[automapal-orcie-lead] [automapal-orcie-be]
+[automapal-orcie-lead] [automapal-orcie-be] [automapal-orcie-fe-2]
