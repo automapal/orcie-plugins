@@ -39,6 +39,8 @@ There are two kinds of plugin (design: automapal/orcie#1440):
    ```
 
    It packs the folder into `dist/<name>.orcieplugin`, runs the same check Orcie runs at install, and then runs `node try.mjs` if the folder has one. Set `ORCIE_DIR` if your checkout is somewhere else. It needs only Node 20.11 or later, not `tar`, so it works the same on Linux, macOS and Windows. The bytes, and so the sha256, match only when you use the same Node version as CI (Node 22): another zlib can compress differently.
+
+   The README's first paragraph, under its title, is the plugin's description in the store, so keep it to one plain sentence or two (300 characters at most). With no folder named, `check-all.mjs` also writes `dist/index.json`, the store's list: each plugin's id, name, version, description, author, ports, and the package's URL and sha256. To make the URLs absolute, run `node tools/build-index.mjs --base-url https://example.com/plugins/`.
 6. Add a row to the table above and open a PR. CI (`.github/workflows/check.yml`, for now in `tools/ci/check.yml`) checks every folder on each PR.
 
 Plugins here start as plain Node 20 with no dependencies, so the package is just the files in the folder.

@@ -39,6 +39,8 @@
    ```
 
    它把文件夹打包成 `dist/<名称>.orcieplugin`，运行与 Orcie 安装时相同的检查，如果文件夹中有 `try.mjs`，还会运行 `node try.mjs`。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上都能同样运行。只有使用与 CI 相同的 Node 版本（Node 22）时，包的字节和 sha256 才会一致：不同版本的 zlib 可能压缩得不一样。
+
+   README 标题下的第一段是插件在商店中的描述，所以请写成一两句纯文本（最多 300 个字符）。不指定文件夹时，`check-all.mjs` 还会写出 `dist/index.json`，即商店的插件列表：每个插件的 id、名称、版本、描述、作者、端口，以及插件包的 URL 和 sha256。要让 URL 成为绝对地址，请运行 `node tools/build-index.mjs --base-url https://example.com/plugins/`。
 6. 在上面的表格中加一行，然后提交 PR。CI（`.github/workflows/check.yml`，目前暂放在 `tools/ci/check.yml`）会在每个 PR 上检查所有文件夹。
 
 这里的插件目前都是没有依赖的普通 Node 20 代码，所以插件包就是文件夹中的文件。
