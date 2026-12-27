@@ -22,8 +22,10 @@
 
    如果从 `plugins/hello-notify` 复制而来，请修改以下内容，否则副本会在 id 检查中失败，或者注册清单里没有列出的端口（宿主会拒绝）：
    - `orcie-plugin.json`：`id`、`name`、`author`，以及 `ports.notify` 下的 `id` 和 `label`。
-   - `main.js`：`register` 调用中的 `id` 和 `label`、`notify.send` 中的 `id !== "notes"` 检查，以及 `hello:` 日志文字。
-   - `try.mjs`：`pluginId`，以及 `notify.send` 消息中的 `id`。
+   - `main.js`：`register` 调用中的 `id` 和 `label`、`notify.send` 中的 `id !== "notes"` 检查、`hello:` 日志文字，以及文件开头的注释。
+   - `README.md`：改写成介绍你自己插件的内容。
+
+   `try.mjs` 不需要修改：它从 `orcie-plugin.json` 读取插件 id 和端口，并像宿主一样拒绝清单中没有列出的端口的 `register`。
 3. 文件夹中的所有文件都会打进插件包，只有以下文件留在仓库中：`README*.md`、`try.mjs`、`test/`、`package.json`、`package-lock.json`、`node_modules/`。
 4. 如果插件有测试，请添加带 `test` 脚本的 `package.json`。CI 会在该文件夹中运行 `npm test`。
 5. 按 CI 的方式检查。插件 SDK 还没有发布到 npm，所以要在本仓库旁边检出 Orcie 并构建：
@@ -34,7 +36,7 @@
    node tools/check-all.mjs <名称>
    ```
 
-   它把文件夹打包成 `dist/<名称>.orcieplugin`，并运行与 Orcie 安装时相同的检查。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上都能同样运行。只有使用与 CI 相同的 Node 版本（Node 22）时，包的字节和 sha256 才会一致：不同版本的 zlib 可能压缩得不一样。
+   它把文件夹打包成 `dist/<名称>.orcieplugin`，运行与 Orcie 安装时相同的检查，如果文件夹中有 `try.mjs`，还会运行 `node try.mjs`。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上都能同样运行。只有使用与 CI 相同的 Node 版本（Node 22）时，包的字节和 sha256 才会一致：不同版本的 zlib 可能压缩得不一样。
 6. 在上面的表格中加一行，然后提交 PR。CI（`.github/workflows/check.yml`，目前暂放在 `tools/ci/check.yml`）会在每个 PR 上检查所有文件夹。
 
 这里的插件目前都是没有依赖的普通 Node 20 代码，所以插件包就是文件夹中的文件。
