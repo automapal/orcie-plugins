@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: plugins-repo
+          fetch-depth: 0 # the release checks read the base's releases/ and their history [automapal-orcie-be-4]
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -47,7 +48,12 @@ jobs:
         working-directory: plugins-repo
         env:
           ORCIE_DIR: ${{ github.workspace }}/orcie
-        run: node tools/check-all.mjs
+          # The release checks (plugin-store.md §4.3, tools/check-release.mjs) against what this lands on: the PR's base, or
+          # on a push the commit before it. A new branch's first push has no "before" (all zeros), so it checks against itself.
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          case "$BASE" in 0000000000000000000000000000000000000000|"") BASE=HEAD;; esac
+          node tools/check-all.mjs --base "$BASE"
       - name: Test the repo's tools
         working-directory: plugins-repo
         env:
