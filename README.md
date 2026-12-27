@@ -23,7 +23,9 @@ There are two kinds of plugin (design: automapal/orcie#1440):
    Starting from a copy of `plugins/hello-notify`? Change these, or the copy fails the id check or registers a port its manifest doesn't list (the host refuses that):
    - `orcie-plugin.json`: `id`, `name`, `author`, and the `id` and `label` under `ports.notify`.
    - `main.js`: the `register` call's `id` and `label`, the `id !== "notes"` check in `notify.send`, and the `hello:` log text.
-   - `try.mjs`: `pluginId` and the `id` in the `notify.send` message.
+   - `README.md`: rewrite it for your plugin, and the header comment at the top of `main.js`.
+
+   `try.mjs` reads the id and ports from `orcie-plugin.json`, and like the host it refuses a `register` for a port the manifest doesn't list, so run `node try.mjs` after renaming.
 3. Everything in the folder goes into the package except these, which stay in the repo: `README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`, `node_modules/`.
 4. If the plugin has tests, add a `package.json` with a `test` script. CI runs `npm test` in the folder.
 5. Check it the way CI does. The plugin SDK isn't on npm yet, so build it from an Orcie checkout next to this one:

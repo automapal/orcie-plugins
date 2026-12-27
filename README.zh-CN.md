@@ -23,7 +23,9 @@
    如果从 `plugins/hello-notify` 复制而来，请修改以下内容，否则副本会在 id 检查中失败，或者注册清单里没有列出的端口（宿主会拒绝）：
    - `orcie-plugin.json`：`id`、`name`、`author`，以及 `ports.notify` 下的 `id` 和 `label`。
    - `main.js`：`register` 调用中的 `id` 和 `label`、`notify.send` 中的 `id !== "notes"` 检查，以及 `hello:` 日志文字。
-   - `try.mjs`：`pluginId`，以及 `notify.send` 消息中的 `id`。
+   - `README.md`：为你的插件重写，`main.js` 顶部的说明注释也一并改写。
+
+   `try.mjs` 会从 `orcie-plugin.json` 读取 id 和端口；它和宿主一样，会拒绝清单中没有列出的端口的 `register`，所以改完名后请运行 `node try.mjs`。
 3. 文件夹中的所有文件都会打进插件包，只有以下文件留在仓库中：`README*.md`、`try.mjs`、`test/`、`package.json`、`package-lock.json`、`node_modules/`。
 4. 如果插件有测试，请添加带 `test` 脚本的 `package.json`。CI 会在该文件夹中运行 `npm test`。
 5. 按 CI 的方式检查。插件 SDK 还没有发布到 npm，所以要在本仓库旁边检出 Orcie 并构建：
