@@ -29,7 +29,7 @@
    node tools/check-all.mjs <名称>
    ```
 
-   它把文件夹打包成 `dist/<名称>.orcieplugin`，并运行与 Orcie 安装时相同的检查。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上打出的包完全相同。
+   它把文件夹打包成 `dist/<名称>.orcieplugin`，并运行与 Orcie 安装时相同的检查。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。它只需要 Node 20.11 或更高版本，不需要 `tar`，所以在 Linux、macOS 和 Windows 上都能同样运行。只有使用与 CI 相同的 Node 版本（Node 22）时，包的字节和 sha256 才会一致：不同版本的 zlib 可能压缩得不一样。
 6. 在上面的表格中加一行，然后提交 PR。CI（`.github/workflows/check.yml`，目前暂放在 `tools/ci/check.yml`）会在每个 PR 上检查所有文件夹。
 
 这里的插件目前都是没有依赖的普通 Node 20 代码，所以插件包就是文件夹中的文件。

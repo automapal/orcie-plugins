@@ -25,8 +25,8 @@ const { checkPackage } = await import(pathToFileURL(sdkEntry).href);
 // Files a plugin folder may have that don't go in the package.
 const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/];
 
-// Packs files with Node alone, so it gives the same bytes on Linux, macOS and Windows (macOS bsdtar has no --sort=name and
-// Windows may have no tar). ustar, sorted paths, owner 0, time 0, mode 644 or 755, a pax header for paths over 100 bytes,
+// Packs files with Node alone, so it runs the same on Linux, macOS and Windows (macOS bsdtar has no --sort=name and
+// Windows may have no tar). The bytes match across machines on the same Node (zlib) version. ustar, sorted paths, owner 0, time 0, mode 644 or 755, a pax header for paths over 100 bytes,
 // then gzip with no name or time in it.
 function packTar(dir, files) {
   const blocks = [];
