@@ -101,6 +101,14 @@ test("escapes Slack's control characters so a notice can't ping @channel or hide
   } finally { p.stop(); }
 });
 
+test("a * in the title doesn't end the bold early; one in the text is left as typed", async () => {
+  const p = await start();
+  try {
+    await p.notify({ title: "Deploy *prod* failed*", text: "see *logs*" });
+    assert.equal(JSON.parse(p.fetches()[0].body).text, "*Deploy \u2217prod\u2217 failed\u2217*\nsee *logs*");
+  } finally { p.stop(); }
+});
+
 test("a long notice is cut under Slack's limit without half an escape", async () => {
   const p = await start();
   try {

@@ -30,9 +30,12 @@ const CODE = /^[a-z0-9_]{1,64}$/;
 
 /** Slack mrkdwn needs only &, < and > escaped; anything else (a stray `<!channel>`, a `<url|label>`) then shows as typed. */
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Bold title on the first line, the text under it. Line breaks in the title would break the bold, so they become spaces. */
+/**
+ * Bold title on the first line, the text under it. Line breaks in the title would break the bold, so they become spaces. mrkdwn has
+ * no escape for `*`, and one in the title would end the bold early, so it becomes the look-alike `∗` (U+2217) there.
+ */
 function slackText(notice) {
-  const title = escape(String(notice?.title ?? "").replace(/\s+/g, " ").trim());
+  const title = escape(String(notice?.title ?? "").replace(/\s+/g, " ").trim().replace(/\*/g, "\u2217"));
   const text = escape(String(notice?.text ?? "").trim());
   const out = title && text ? `*${title}*\n${text}` : title ? `*${title}*` : text;
   if (out.length <= MAX_TEXT) return out;
