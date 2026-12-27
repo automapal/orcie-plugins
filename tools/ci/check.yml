@@ -1,0 +1,54 @@
+# Checks every plugin under plugins/ on each push and PR. [automapal-orcie-be]
+# It lives here because the account that wrote it can't push workflow files: move it to .github/workflows/check.yml.
+# @orcie/plugin-sdk isn't on npm yet, so this checks out automapal/orcie, builds the SDK there, and runs
+# tools/check-all.mjs: it packs each folder and runs checkPackage, the same check Orcie runs at install, then each
+# folder's own `npm test` if it has one. Actions are pinned to full commit shas so a moved tag can't run other code.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: plugins-repo
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: automapal/orcie
+          ref: main
+          path: orcie
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: orcie/package-lock.json
+      - name: Build the plugin SDK
+        working-directory: orcie
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build -w @orcie/contract -w @orcie/plugin-sdk
+      - name: Check every plugin
+        working-directory: plugins-repo
+        env:
+          ORCIE_DIR: ${{ github.workspace }}/orcie
+        run: node tools/check-all.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages
+          path: plugins-repo/dist/*.orcieplugin
+          if-no-files-found: ignore

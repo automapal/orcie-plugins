@@ -1,0 +1,43 @@
+# orcie-plugins
+
+[Orcie](https://github.com/automapal/orcie) 的官方插件，由 Orcie 团队维护。[English](README.md)
+
+每个插件位于 `plugins/` 下自己的文件夹中，并在清单文件里说明它提供什么、需要哪些权限。插件默认关闭。工作区所有者在安装时批准每一项权限，插件只能访问清单中列出的主机。
+
+插件分两类（设计见 automapal/orcie#1440）：
+
+- **工作区插件**为整个工作区处理登录、通知和 webhook。
+- **智能体工具包**为某一个智能体提供 MCP 工具。智能体可以申请，但只有所有者批准后才会生效。
+
+## 插件列表
+
+| 文件夹 | 作用 |
+|---|---|
+| [`plugins/hello-notify`](plugins/hello-notify) | 指南中的示例：一个通知渠道，把每条通知写进自己的日志。 |
+
+## 添加插件
+
+1. 阅读[编写你的第一个插件](https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.zh-CN.md)。大约需要 25 分钟，其中讲解了清单文件和通信协议。
+2. 新建文件夹 `plugins/<名称>/`，根目录放 `orcie-plugin.json` 和它指定的入口文件。清单中的 `id` 不能与本仓库已有的插件重复，以后也不能更改。
+3. 文件夹中的所有文件都会打进插件包，只有以下文件留在仓库中：`README*.md`、`try.mjs`、`test/`、`package.json`、`package-lock.json`、`node_modules/`。
+4. 如果插件有测试，请添加带 `test` 脚本的 `package.json`。CI 会在该文件夹中运行 `npm test`。
+5. 按 CI 的方式检查。插件 SDK 还没有发布到 npm，所以要在本仓库旁边检出 Orcie 并构建：
+
+   ```sh
+   git clone https://github.com/automapal/orcie ../orcie
+   (cd ../orcie && npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk)
+   node tools/check-all.mjs <名称>
+   ```
+
+   它把文件夹打包成 `dist/<名称>.orcieplugin`，并运行与 Orcie 安装时相同的检查。如果 Orcie 检出在别处，请设置 `ORCIE_DIR`。
+6. 在上面的表格中加一行，然后提交 PR。CI（`.github/workflows/check.yml`，目前暂放在 `tools/ci/check.yml`）会在每个 PR 上检查所有文件夹。
+
+这里的插件目前都是没有依赖的普通 Node 20 代码，所以插件包就是文件夹中的文件。
+
+## 参与贡献
+
+提交 PR，每个插件一个文件夹。你保留作者署名。社区插件也可以留在作者自己的仓库中，经我们审核后获得“已验证”徽章。
+
+采用 Apache-2.0 许可证。
+
+[automapal-orcie-lead] [automapal-orcie-be]

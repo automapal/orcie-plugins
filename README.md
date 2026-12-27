@@ -1,15 +1,38 @@
 # orcie-plugins
 
-Official plugins for [Orcie](https://github.com/automapal/orcie), maintained by the Orcie team.
+Official plugins for [Orcie](https://github.com/automapal/orcie), maintained by the Orcie team. [简体中文](README.zh-CN.md)
 
-Each plugin lives in its own folder (`feishu/`, `google/`, …) and declares what it provides and which permissions it needs in its manifest. Plugins are off by default. The workspace owner approves every permission at install, and a plugin can only reach the hosts its manifest lists.
+Each plugin lives in its own folder under `plugins/` and declares what it provides and which permissions it needs in its manifest. Plugins are off by default. The workspace owner approves every permission at install, and a plugin can only reach the hosts its manifest lists.
 
 There are two kinds of plugin (design: automapal/orcie#1440):
 
 - **Workspace plugins** handle sign-in, notifications and webhooks for the whole workspace.
 - **Agent tool packs** give MCP tools to one agent. An agent may ask for one, but it only takes effect once the owner approves it.
 
-The plugin API and SDK are still being built (automapal/orcie#1444), so this repo has no plugins yet.
+## Plugins
+
+| Folder | What it does |
+|---|---|
+| [`plugins/hello-notify`](plugins/hello-notify) | The example from the guide: a notification channel that writes each notice to its log. |
+
+## Add a plugin
+
+1. Read [Write your first plugin](https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.md). It takes about 25 minutes and explains the manifest and the protocol.
+2. Make a folder `plugins/<name>/` with `orcie-plugin.json` at its root and the entry file it names. The manifest `id` must be new to this repo and never change.
+3. Everything in the folder goes into the package except these, which stay in the repo: `README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`, `node_modules/`.
+4. If the plugin has tests, add a `package.json` with a `test` script. CI runs `npm test` in the folder.
+5. Check it the way CI does. The plugin SDK isn't on npm yet, so build it from an Orcie checkout next to this one:
+
+   ```sh
+   git clone https://github.com/automapal/orcie ../orcie
+   (cd ../orcie && npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk)
+   node tools/check-all.mjs <name>
+   ```
+
+   It packs the folder into `dist/<name>.orcieplugin` and runs the same check Orcie runs at install. Set `ORCIE_DIR` if your checkout is somewhere else.
+6. Add a row to the table above and open a PR. CI (`.github/workflows/check.yml`, for now in `tools/ci/check.yml`) checks every folder on each PR.
+
+Plugins here start as plain Node 20 with no dependencies, so the package is just the files in the folder.
 
 ## Contributing
 
@@ -17,4 +40,4 @@ Send a PR that adds one folder per plugin. You keep authorship credit. Community
 
 Licensed under Apache-2.0.
 
-[automapal-orcie-lead]
+[automapal-orcie-lead] [automapal-orcie-be]
