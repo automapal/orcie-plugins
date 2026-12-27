@@ -19,6 +19,11 @@ There are two kinds of plugin (design: automapal/orcie#1440):
 
 1. Read [Write your first plugin](https://github.com/automapal/orcie/blob/main/docs/guide/first-plugin.md). It takes about 25 minutes and explains the manifest and the protocol.
 2. Make a folder `plugins/<name>/` with `orcie-plugin.json` at its root and the entry file it names. The manifest `id` must be new to this repo and never change.
+
+   Starting from a copy of `plugins/hello-notify`? Change these, or the copy fails the id check or registers a port its manifest doesn't list (the host refuses that):
+   - `orcie-plugin.json`: `id`, `name`, `author`, and the `id` and `label` under `ports.notify`.
+   - `main.js`: the `register` call's `id` and `label`, the `id !== "notes"` check in `notify.send`, and the `hello:` log text.
+   - `try.mjs`: `pluginId` and the `id` in the `notify.send` message.
 3. Everything in the folder goes into the package except these, which stay in the repo: `README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`, `node_modules/`.
 4. If the plugin has tests, add a `package.json` with a `test` script. CI runs `npm test` in the folder.
 5. Check it the way CI does. The plugin SDK isn't on npm yet, so build it from an Orcie checkout next to this one:
@@ -40,4 +45,4 @@ Send a PR that adds one folder per plugin. You keep authorship credit. Community
 
 Licensed under Apache-2.0.
 
-[automapal-orcie-lead] [automapal-orcie-be]
+[automapal-orcie-lead] [automapal-orcie-be] [automapal-orcie-fe-2]
