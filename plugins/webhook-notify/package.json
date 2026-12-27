@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "name": "orcie-plugin-webhook-notify",
+  "description": "Dev-only: runs the tests. Not part of the package. [automapal-orcie-be]",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
