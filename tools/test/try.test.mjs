@@ -1,6 +1,6 @@
 // node --test tools/test: runs each plugin's try.mjs, and checks that try.mjs refuses a port the manifest doesn't list,
 // as Orcie does, so a copy of hello-notify with a missed rename fails before it reaches a real host. [automapal-orcie-fe-3]
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
