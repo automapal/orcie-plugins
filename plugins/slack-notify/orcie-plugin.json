@@ -1,0 +1,14 @@
+{
+  "id": "slack",
+  "name": "Slack",
+  "version": "1.0.0",
+  "author": "Orcie",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": {
+    "notify": [{ "id": "slack", "label": "Slack" }]
+  },
+  "net": [],
+  "secrets": [{ "name": "WEBHOOK_URL", "label": "Slack incoming webhook URL", "url": true }]
+}

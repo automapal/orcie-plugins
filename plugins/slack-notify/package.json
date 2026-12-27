@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "name": "orcie-plugin-slack-notify",
+  "description": "Dev-only: runs the tests. Not part of the package. [automapal-orcie-be-4]",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
