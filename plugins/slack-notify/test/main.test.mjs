@@ -52,7 +52,7 @@ const refusal = (code) => Object.assign(new Error(code), { code });
 test("the manifest asks for one owner-set URL slot and no net hosts", () => {
   const m = JSON.parse(readFileSync(here("../orcie-plugin.json"), "utf8"));
   assert.deepEqual(m.net, []);
-  assert.deepEqual(m.secrets, [{ name: "WEBHOOK_URL", label: "Slack incoming webhook URL", url: true }]);
+  assert.deepEqual(m.secrets, [{ name: "SLACK_WEBHOOK_URL", label: "Slack incoming webhook URL", url: true }]);
   assert.equal(m.secrets[0].hosts, undefined, "a url slot never lists hosts (§2)");
   assert.deepEqual(m.ports, { notify: [{ id: "slack", label: "Slack" }] });
   assert.equal(m.people, undefined);
@@ -74,7 +74,7 @@ test("notify.send posts the notice to the whole-URL slot as Slack JSON", async (
     const [f, ...rest] = p.fetches();
     assert.equal(rest.length, 0);
     assert.deepEqual(f, {
-      url: "{{secret:WEBHOOK_URL}}", method: "POST", headers: { "content-type": "application/json" },
+      url: "{{secret:SLACK_WEBHOOK_URL}}", method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: "*Ana needs your answer*\nRequest #7 is waiting in Needs you." }),
     });
   } finally { p.stop(); }
@@ -83,11 +83,11 @@ test("notify.send posts the notice to the whole-URL slot as Slack JSON", async (
 test("the placeholder is only ever the whole URL, and personRef never leaves the plugin", async () => {
   const p = await start();
   try {
-    await p.notify({ title: "{{secret:WEBHOOK_URL}}", text: "pr_0123456789abcdef" });
+    await p.notify({ title: "{{secret:SLACK_WEBHOOK_URL}}", text: "pr_0123456789abcdef" });
     const f = p.fetches()[0];
     // Text that looks like a placeholder is sent as text; the host refuses a URL slot in a body anyway (§6).
     assert.equal(JSON.stringify(f.headers).includes("{{secret:"), false);
-    assert.equal(f.url, "{{secret:WEBHOOK_URL}}");
+    assert.equal(f.url, "{{secret:SLACK_WEBHOOK_URL}}");
     await p.notify({ title: "Hi", text: "there" });
     assert.equal(JSON.stringify(p.fetches()[1]).includes("pr_0123456789abcdef"), false);
   } finally { p.stop(); }

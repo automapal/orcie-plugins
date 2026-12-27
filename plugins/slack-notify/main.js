@@ -1,11 +1,11 @@
 // The official Slack plugin: a notify channel that posts each notice to a Slack incoming webhook. [automapal-orcie-be-4]
-// The owner pastes the webhook URL into the WEBHOOK_URL slot, an owner-set URL slot ("url": true, plugin-host.md §2). The
-// plugin only ever writes the placeholder `{{secret:WEBHOOK_URL}}` as the whole fetch URL (§5, §6): it never sees the URL or its
+// The owner pastes the webhook URL into the SLACK_WEBHOOK_URL slot, an owner-set URL slot ("url": true, plugin-host.md §2). The
+// plugin only ever writes the placeholder `{{secret:SLACK_WEBHOOK_URL}}` as the whole fetch URL (§5, §6): it never sees the URL or its
 // host, and Orcie checks the filled-in URL against the host the owner approved. Plain Node 20, no dependencies, no build step.
 const { createInterface } = require("node:readline");
 
 const PORT_ID = "slack";
-const WEBHOOK = "{{secret:WEBHOOK_URL}}";
+const WEBHOOK = "{{secret:SLACK_WEBHOOK_URL}}";
 /** Slack cuts a message's `text` at 40,000 characters; stay well under it. */
 const MAX_TEXT = 3000;
 

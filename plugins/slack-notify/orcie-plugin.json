@@ -10,5 +10,5 @@
     "notify": [{ "id": "slack", "label": "Slack" }]
   },
   "net": [],
-  "secrets": [{ "name": "WEBHOOK_URL", "label": "Slack incoming webhook URL", "url": true }]
+  "secrets": [{ "name": "SLACK_WEBHOOK_URL", "label": "Slack incoming webhook URL", "url": true }]
 }

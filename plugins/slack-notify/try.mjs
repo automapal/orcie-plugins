@@ -14,7 +14,7 @@ createInterface({ input: plugin.stdout }).on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method) {
     console.log(`plugin -> orcie: ${msg.method} ${JSON.stringify(msg.params)}`);
-    // Orcie would fill in {{secret:WEBHOOK_URL}}, check it against the approved host, and post it.
+    // Orcie would fill in {{secret:SLACK_WEBHOOK_URL}}, check it against the approved host, and post it.
     send({ id: msg.id, result: msg.method === "fetch" ? { status: 200, headers: {}, body: "ok" } : { ok: true } });
     if (msg.method === "ready") send({ id: 2, method: "notify.send", params: { id: "slack", personRef: "pr_example_0123456789", notice: { title: "Ana needs your answer", text: "Request #7 is waiting in Needs you." } } });
   } else {
