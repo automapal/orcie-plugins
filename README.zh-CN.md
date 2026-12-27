@@ -14,6 +14,7 @@
 | 文件夹 | 作用 |
 |---|---|
 | [`plugins/hello-notify`](plugins/hello-notify) | 指南中的示例：一个通知渠道，把每条通知写进自己的日志。 |
+| [`plugins/webhook-notify`](plugins/webhook-notify) | 一个通知渠道：把每条通知以 JSON 形式 POST 到所有者在批准时设置的 URL。 |
 
 ## 添加插件
 

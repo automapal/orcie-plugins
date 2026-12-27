@@ -14,6 +14,7 @@ There are two kinds of plugin (design: automapal/orcie#1440):
 | Folder | What it does |
 |---|---|
 | [`plugins/hello-notify`](plugins/hello-notify) | The example from the guide: a notification channel that writes each notice to its log. |
+| [`plugins/webhook-notify`](plugins/webhook-notify) | A notification channel that POSTs each notice as JSON to a URL the owner sets at approval. |
 
 ## Add a plugin
 
