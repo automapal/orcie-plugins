@@ -3,6 +3,7 @@
 //
 //   node tools/check-all.mjs            # every folder
 //   node tools/check-all.mjs hello-notify
+//   node tools/check-all.mjs --base origin/main   # CI on a PR: also the release checks against the base (tools/check-release.mjs)
 //
 // For each folder it also runs `node try.mjs` if there is one. When every folder passes, it writes dist/index.json, the
 // store's list (tools/build-index.mjs). Tests for the tools: node --test tools/test/*.test.mjs
@@ -16,6 +17,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { listed, writeIndex } from "./build-index.mjs";
+import { checkRelease } from "./check-release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const orcieDir = resolve(process.env.ORCIE_DIR ?? join(root, "..", "orcie"));
@@ -27,8 +29,9 @@ if (!existsSync(sdkEntry)) {
 const sdk = await import(pathToFileURL(sdkEntry).href);
 const { checkPackage } = sdk;
 
-// Files a plugin folder may have that don't go in the package.
-const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/];
+// Files a plugin folder may have that don't go in the package. The store's own files (releases/, author.json) stay out too:
+// publish writes them after it signs, so packing them would change the bytes it signed.
+const DEV_ONLY = [/^README(\..+)?\.md$/, /^try\.mjs$/, /^test\//, /^node_modules\//, /^package(-lock)?\.json$/, /\.orcieplugin$/, /\.sig$/, /^releases\//, /^author\.json$/];
 
 // Packs files with Node alone, so it runs the same on Linux, macOS and Windows (macOS bsdtar has no --sort=name and
 // Windows may have no tar). The bytes match across machines on the same Node (zlib) version. ustar, sorted paths, owner 0, time 0, mode 644 or 755, a pax header for paths over 100 bytes,
@@ -81,7 +84,12 @@ function listFiles(dir, base = dir) {
 }
 
 const pluginsDir = join(root, "plugins");
-const wanted = process.argv.slice(2);
+const args = process.argv.slice(2);
+// --base <ref>: the commit a PR or push lands on, for the release checks (plugin-store.md §4.3). [automapal-orcie-be-4]
+const baseAt = args.indexOf("--base");
+const base = baseAt >= 0 ? args.splice(baseAt, 2)[1] : undefined;
+if (baseAt >= 0 && !base) { console.error("--base needs a git ref, like origin/main"); process.exit(2); }
+const wanted = args;
 const folders = readdirSync(pluginsDir).filter((n) => statSync(join(pluginsDir, n)).isDirectory()).sort();
 for (const w of wanted) if (!folders.includes(w)) { console.error(`no folder plugins/${w}`); process.exit(2); }
 
@@ -96,14 +104,17 @@ for (const f of folders) {
   if (typeof id === "string") idFolders.set(id, [...(idFolders.get(id) ?? []), f]);
 }
 let failed = 0;
+const packed = new Map(); // folder -> { bytes, manifest }, for the release checks
 for (const folder of wanted.length ? wanted : folders) {
   const dir = join(pluginsDir, folder);
   const fail = (msg) => { console.error(`FAIL plugins/${folder}: ${msg}`); failed++; };
   if (!existsSync(join(dir, "orcie-plugin.json"))) { fail("no orcie-plugin.json"); continue; }
-  const files = listFiles(dir).filter((f) => !DEV_ONLY.some((re) => re.test(f)));
+  // The SDK's packPlugin when it has one, so CI rebuilds the same bytes `orcie plugin pack` gives an author to sign
+  // (plugin-store.md §4.3); else the local packTar and DEV_ONLY. Both fix the order, owner and time, so the same folder
+  // always gives the same bytes (and the same digest). [automapal-orcie-be-4]
+  const files = sdk.pluginFiles ? sdk.pluginFiles(dir) : listFiles(dir).filter((f) => !DEV_ONLY.some((re) => re.test(f)));
   const out = join(dist, `${folder}.orcieplugin`);
-  // packTar fixes the order, owner and time, so the same folder always gives the same bytes (and the same digest).
-  const bytes = packTar(dir, files);
+  const bytes = sdk.packPlugin ? Buffer.from(sdk.packPlugin(dir)) : packTar(dir, files);
   writeFileSync(out, bytes);
   const r = checkPackage(bytes);
   if (!r.ok) {
@@ -112,6 +123,7 @@ for (const folder of wanted.length ? wanted : folders) {
     continue;
   }
   const { id, version } = r.manifest;
+  packed.set(folder, { bytes, manifest: r.manifest });
   const others = (idFolders.get(id) ?? []).filter((f) => f !== folder);
   if (others.length) { fail(`id "${id}" is also used by ${others.map((f) => `plugins/${f}`).join(", ")}`); continue; }
   console.log(`ok   plugins/${folder}: ${id} ${version}, ${r.files.length} files (${files.join(", ")}), sha256 ${r.digest.slice(0, 12)}`);
@@ -129,6 +141,16 @@ for (const folder of wanted.length ? wanted : folders) {
       execFileSync("npm", ["test", "--silent"], { cwd: dir, stdio: "inherit", env: { ...process.env, ORCIE_DIR: orcieDir } });
       console.log(`ok   plugins/${folder}: npm test`);
     } catch { fail("npm test failed"); }
+  }
+}
+// The release checks rebuild nothing themselves: they use the packages packed above from this commit's source.
+if (base !== undefined) {
+  let out;
+  try { out = checkRelease({ root, base, packed, sdk }); } catch (e) { console.error(`FAIL ${e.message}`); failed++; }
+  if (out) {
+    for (const n of out.notes) console.log(`note ${n}`);
+    for (const p of out.problems) { console.error(`FAIL ${p}`); failed++; }
+    if (!out.problems.length) console.log(`ok   releases: ${packed.size} folder(s) against ${base} (${out.base.slice(0, 12)})`);
   }
 }
 // The store index, from the packages just checked. Only on a full run, so the index never leaves a folder out. [automapal-orcie-fe-3]
