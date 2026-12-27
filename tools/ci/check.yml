@@ -47,6 +47,9 @@ jobs:
         env:
           ORCIE_DIR: ${{ github.workspace }}/orcie
         run: node tools/check-all.mjs
+      - name: Test the repo's tools
+        working-directory: plugins-repo
+        run: node --test tools/test/*.test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages

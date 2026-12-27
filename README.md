@@ -22,8 +22,10 @@ There are two kinds of plugin (design: automapal/orcie#1440):
 
    Starting from a copy of `plugins/hello-notify`? Change these, or the copy fails the id check or registers a port its manifest doesn't list (the host refuses that):
    - `orcie-plugin.json`: `id`, `name`, `author`, and the `id` and `label` under `ports.notify`.
-   - `main.js`: the `register` call's `id` and `label`, the `id !== "notes"` check in `notify.send`, and the `hello:` log text.
-   - `try.mjs`: `pluginId` and the `id` in the `notify.send` message.
+   - `main.js`: the `register` call's `id` and `label`, the `id !== "notes"` check in `notify.send`, the `hello:` log text, and the header comment.
+   - `README.md`: rewrite it for your plugin.
+
+   `try.mjs` needs no changes: it reads the plugin id and ports from `orcie-plugin.json`, and like the host it refuses a `register` for a port the manifest doesn't list.
 3. Everything in the folder goes into the package except these, which stay in the repo: `README*.md`, `try.mjs`, `test/`, `package.json`, `package-lock.json`, `node_modules/`.
 4. If the plugin has tests, add a `package.json` with a `test` script. CI runs `npm test` in the folder.
 5. Check it the way CI does. The plugin SDK isn't on npm yet, so build it from an Orcie checkout next to this one:
@@ -34,7 +36,7 @@ There are two kinds of plugin (design: automapal/orcie#1440):
    node tools/check-all.mjs <name>
    ```
 
-   It packs the folder into `dist/<name>.orcieplugin` and runs the same check Orcie runs at install. Set `ORCIE_DIR` if your checkout is somewhere else. It needs only Node 20.11 or later, not `tar`, so it works the same on Linux, macOS and Windows. The bytes, and so the sha256, match only when you use the same Node version as CI (Node 22): another zlib can compress differently.
+   It packs the folder into `dist/<name>.orcieplugin`, runs the same check Orcie runs at install, and then runs `node try.mjs` if the folder has one. Set `ORCIE_DIR` if your checkout is somewhere else. It needs only Node 20.11 or later, not `tar`, so it works the same on Linux, macOS and Windows. The bytes, and so the sha256, match only when you use the same Node version as CI (Node 22): another zlib can compress differently.
 6. Add a row to the table above and open a PR. CI (`.github/workflows/check.yml`, for now in `tools/ci/check.yml`) checks every folder on each PR.
 
 Plugins here start as plain Node 20 with no dependencies, so the package is just the files in the folder.

@@ -4,10 +4,12 @@
 //   node tools/check-all.mjs            # every folder
 //   node tools/check-all.mjs hello-notify
 //
+// For each folder it also runs `node try.mjs` if there is one. Tests for try.mjs: node --test tools/test/*.test.mjs
+//
 // The SDK isn't on npm yet, so this loads it from an Orcie checkout: ORCIE_DIR (default ../orcie), built with
 //   npm ci && npm run build -w @orcie/contract -w @orcie/plugin-sdk
 // [automapal-orcie-be]
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -110,6 +112,13 @@ for (const folder of wanted.length ? wanted : folders) {
   const others = (idFolders.get(id) ?? []).filter((f) => f !== folder);
   if (others.length) { fail(`id "${id}" is also used by ${others.map((f) => `plugins/${f}`).join(", ")}`); continue; }
   console.log(`ok   plugins/${folder}: ${id} ${version}, ${r.files.length} files (${files.join(", ")}), sha256 ${r.digest.slice(0, 12)}`);
+
+  // try.mjs refuses a port the manifest doesn't list, as Orcie does, so a missed rename fails here. [automapal-orcie-fe-3]
+  if (existsSync(join(dir, "try.mjs"))) {
+    const t = spawnSync(process.execPath, ["try.mjs"], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    if (t.status !== 0) { fail(`node try.mjs failed\n${(t.stderr || t.stdout).trim().replace(/^/gm, "  ")}`); continue; }
+    console.log(`ok   plugins/${folder}: node try.mjs`);
+  }
 
   const pkgPath = join(dir, "package.json");
   if (existsSync(pkgPath) && JSON.parse(readFileSync(pkgPath, "utf8")).scripts?.test) {
