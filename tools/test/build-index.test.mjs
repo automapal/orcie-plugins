@@ -84,7 +84,7 @@ test("a signed version is listed in the §2.2 shape, from the package check-all 
   const bytes = readFileSync(join(root, "dist", "webhook-notify.orcieplugin"));
   const { index, problems, notes } = build(root);
   assert.deepEqual(problems, []);
-  assert.equal(notes.length, 2, notes.join("\n")); // hello and slack are unsigned
+  assert.equal(notes.length, folders.length - 1, notes.join("\n")); // every other folder is unsigned [automapal-orcie-be-3]
   assert.deepEqual(index, {
     v: 1, seq: 1, generatedAt: "2026-12-27T08:00:00Z", expiresAt: "2027-01-10T08:00:00Z",
     plugins: [{

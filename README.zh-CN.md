@@ -16,6 +16,7 @@
 | [`plugins/hello-notify`](plugins/hello-notify) | 指南中的示例：一个通知渠道，把每条通知写进自己的日志。 |
 | [`plugins/webhook-notify`](plugins/webhook-notify) | 一个通知渠道：把每条通知以 JSON 形式 POST 到所有者在批准时设置的 URL。 |
 | [`plugins/slack-notify`](plugins/slack-notify) | 官方 Slack 渠道：把每条通知发到所有者设置的 Slack 传入 Webhook。 |
+| [`plugins/chat-bridge`](plugins/chat-bridge) | 一个智能体插件示例：把外部聊天带进房间，并让智能体回复。 |
 
 ## 添加插件
 
