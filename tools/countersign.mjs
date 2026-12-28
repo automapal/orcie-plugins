@@ -14,14 +14,16 @@
 // The key is a PKCS#8 PEM Ed25519 private key, read only from ORCIE_COUNTERSIGN_KEY or ORCIE_COUNTERSIGN_KEY_FILE, never from the
 // command line. Commit the changed .sig in a PR; on merge, tools/release.mjs replaces the release's .sig asset and lists it.
 import { createPublicKey } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { KID, keyInArgs, readKey } from "./sign-index.mjs";
 
 const USAGE = "usage: node tools/countersign.mjs <folder> [--version <version>] [--package <file>] [--kid <kid>]";
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// The real path of argv[1]: import.meta.url is always the real path, so through a symlinked path (macOS's /var is /private/var)
+// a plain compare never matches and the CLI would exit 0 having done nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = resolve(import.meta.dirname, "..");
   const args = process.argv.slice(2);
   const usage = (msg) => { console.error(msg); process.exit(2); };
