@@ -15,7 +15,7 @@
 // Everything is checked, and the index built, before anything is uploaded; the version releases go up before the index that names
 // them. The gh CLI does the uploads (GH overrides its path, as the tests do).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { listed, writeIndex } from "./build-index.mjs";
@@ -24,7 +24,9 @@ import { KID, readKey, signIndex } from "./sign-index.mjs";
 const STORE = "store";
 const SKIP = "note skipping index signing: the ORCIE_INDEX_KEY secret isn't set, so the store release keeps its index (plugin-store.md §9, choice 2)";
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// The real path of argv[1]: import.meta.url is always the real path, so through a symlinked path (macOS's /var is /private/var)
+// a plain compare never matches and the CLI would exit 0 having done nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const root = resolve(import.meta.dirname, "..");
   const args = process.argv.slice(2);
   const usage = (msg) => { console.error(msg); process.exit(2); };
