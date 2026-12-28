@@ -20,10 +20,13 @@ function copy(name, edit) {
 }
 
 for (const folder of readdirSync(plugins).filter((f) => existsSync(join(plugins, f, "try.mjs")))) {
-  test(`plugins/${folder}: node try.mjs gets its notice answered`, () => {
+  // A notify plugin's try.mjs sends a notice as call 2. An agent plugin's sends a hook or a tool call: it must not be refused.
+  // [automapal-orcie-be-3]
+  const notify = JSON.parse(readFileSync(join(plugins, folder, "orcie-plugin.json"), "utf8")).ports?.notify !== undefined;
+  test(`plugins/${folder}: node try.mjs gets ${notify ? "its notice" : "its first call"} answered`, () => {
     const r = run(join(plugins, folder));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /plugin answered call 2: \{"ok":true\}/);
+    assert.match(r.stdout, notify ? /plugin answered call 2: \{"ok":true\}/ : /plugin answered call 2: \{(?!"code")/);
   });
 }
 

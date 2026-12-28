@@ -1,0 +1,21 @@
+{
+  "id": "chat-bridge",
+  "name": "Chat bridge",
+  "version": "1.0.0",
+  "author": "Orcie",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": {
+    "hooks": [{ "path": "events" }],
+    "messages": [{ "id": "inbox", "label": "Chat messages", "as": ["self"] }]
+  },
+  "tools": [
+    { "name": "send_reply", "label": "write", "description": "Send a reply to the chat this thread came from.",
+      "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "maxLength": 4000 } }, "required": ["text"] } },
+    { "name": "find_chat", "label": "read", "description": "Look up a chat by name.",
+      "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } }, "required": ["q"] } }
+  ],
+  "net": ["api.chat.example"],
+  "secrets": [{ "name": "CHAT_TOKEN", "label": "Chat service API token", "hosts": ["api.chat.example"] }]
+}
