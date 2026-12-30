@@ -17,6 +17,7 @@
 | [`plugins/webhook-notify`](plugins/webhook-notify) | 一个通知渠道：把每条通知以 JSON 形式 POST 到所有者在批准时设置的 URL。 |
 | [`plugins/slack-notify`](plugins/slack-notify) | 官方 Slack 渠道：把每条通知发到所有者设置的 Slack 传入 Webhook。 |
 | [`plugins/chat-bridge`](plugins/chat-bridge) | 一个智能体插件示例：把外部聊天带进房间，并让智能体回复。 |
+| [`plugins/google-chat`](plugins/google-chat) | Google Chat 渠道：把 Chat 聊天室绑定到智能体，并在同一话题中回复。依赖 orcie#1795。 |
 
 ## 添加插件
 

@@ -1,0 +1,29 @@
+{
+  "id": "google-chat",
+  "name": "Google Chat",
+  "version": "1.0.0",
+  "author": "Orcie",
+  "orcieApi": "^1",
+  "entry": "main.js",
+  "runtime": "node20",
+  "ports": {
+    "hooks": [{ "path": "events" }],
+    "channels": [
+      {
+        "id": "spaces",
+        "label": "Google Chat spaces",
+        "hook": "events",
+        "jwt": {
+          "issuer": "chat@system.gserviceaccount.com",
+          "jwksUrl": "https://www.googleapis.com/service_accounts/v1/jwk/chat@system.gserviceaccount.com"
+        },
+        "secrets": [
+          { "name": "CHAT_AUD", "label": "Google Cloud project number", "audience": true },
+          { "name": "CHAT_KEY", "label": "Chat app service account key", "key": "rs256" }
+        ]
+      }
+    ]
+  },
+  "oauth": { "tokenUrl": "https://oauth2.googleapis.com/token", "scopes": ["https://www.googleapis.com/auth/chat.bot"] },
+  "net": ["chat.googleapis.com"]
+}

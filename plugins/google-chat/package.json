@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "name": "orcie-plugin-google-chat",
+  "description": "Dev-only: runs the tests. Not part of the package. [automapal-orcie-frontend]",
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
