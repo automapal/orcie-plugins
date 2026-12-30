@@ -1,5 +1,5 @@
 // The merge side of the store (automapal/orcie#1538 §4.3, docs/design/plugin-store.md §2): publishes what main now signs.
-// tools/ci/release.yml runs it on every push to main, after `check-all --base`. [automapal-orcie-frontend]
+// .github/workflows/release.yml runs it on every push to main, after `check-all --base`. [automapal-orcie-frontend]
 //
 //   GH_REPO=automapal/orcie-plugins GH_TOKEN=… ORCIE_INDEX_KEY=… ORCIE_INDEX_KID=index-2027 node tools/release.mjs [--now <ISO time>]
 //

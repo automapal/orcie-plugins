@@ -1,5 +1,5 @@
 // node --test tools/test/*.test.mjs: the merge side of plugin-store.md §4.3. tools/sign-index.mjs (index.json.sig, §2.3),
-// tools/countersign.mjs (Orcie's counter-signature on a .sig), tools/release.mjs and tools/ci/release.yml (the releases and the
+// tools/countersign.mjs (Orcie's counter-signature on a .sig), tools/release.mjs and .github/workflows/release.yml (the releases and the
 // `store` assets on merge). Every key here is a throwaway made by the test. Needs the plugin SDK, found the way check-all finds it
 // (ORCIE_DIR, default ../orcie). [automapal-orcie-frontend]
 import { spawnSync } from "node:child_process";
@@ -317,8 +317,8 @@ test("release.mjs skips index signing with a clear line when the secret is missi
   assert.match(r3.stderr, /^FAIL gh release view webhook-v1\.0\.0:/m);
 });
 
-test("tools/ci/release.yml runs on merge, checks, then runs release.mjs with the secret only there; actions are pinned", () => {
-  const yml = readFileSync(join(repo, "tools", "ci", "release.yml"), "utf8");
+test(".github/workflows/release.yml runs on merge, checks, then runs release.mjs with the secret only there; actions are pinned", () => {
+  const yml = readFileSync(join(repo, ".github", "workflows", "release.yml"), "utf8");
   assert.match(yml, /^# \S.*\[automapal-orcie-frontend\]/);
   assert.match(yml, /^on:\n {2}push:\n {4}branches: \[main\]\n/m);
   assert.doesNotMatch(yml, /pull_request/);
