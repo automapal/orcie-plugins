@@ -7,7 +7,7 @@
 // with tokens the fake Chat API below accepts; signing in with CHAT_KEY and caching the token are core's part (§14.3), tested in
 // Orcie. [automapal-orcie-frontend]
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -28,7 +28,9 @@ const entry = manifest.ports.channels[0];
 const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
 
 // The app's service account key, as the owner pastes it into CHAT_KEY (§14.1). Only Orcie reads it; the plugin must never see it.
-const CHAT_KEY = JSON.stringify({ clientId: "orcie-bot@acme-chat.iam.gserviceaccount.com", privateKey: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n", keyId: "sa1" });
+// A throwaway key made at test time, so no key file or PEM is committed (tools/test/merge-side.test.mjs).
+const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" });
+const CHAT_KEY = JSON.stringify({ clientId: "orcie-bot@acme-chat.iam.gserviceaccount.com", privateKey: appKey, keyId: "sa1" });
 
 /** A made-up Google: the Chat events (signed with the harness's key set) and the Chat API's messages.create. */
 function fakeGoogle(jwks) {
@@ -231,7 +233,7 @@ test("the service account key never reaches the plugin, and neither does the aud
   await t.send(b, t.google.event());
   await t.h.reply(b.bindingRef, { text: "ok" });
   const seen = JSON.stringify(t.h.toPlugin) + JSON.stringify(t.h.fetches);
-  assert.ok(t.google.sent.length === 1 && !seen.includes("PRIVATE KEY") && !seen.includes("sa1"));
+  assert.ok(t.google.sent.length === 1 && !seen.includes("PRIVATE KEY") && !seen.includes(appKey.split("\n")[1]) && !seen.includes("sa1"));
 });
 
 test("direct messages, other event types and messages from bots are acknowledged and not delivered", async () => {
