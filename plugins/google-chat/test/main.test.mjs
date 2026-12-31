@@ -206,6 +206,25 @@ test("a retried reply (same key) is posted once", async () => {
   assert.equal(t.google.sent.length, 1);
 });
 
+test("the same key in two threads, or in two bindings, is two messages with different messageIds", async () => {
+  const t = await started();
+  const a = await paired(t);
+  await t.send(a, t.google.event());
+  await t.send(a, t.google.event({ message: { name: "spaces/AAA/messages/m2", thread: { name: "spaces/AAA/threads/t2" } } }));
+  const [one, two] = t.h.deliveries.map((d) => d.thread);
+  assert.notEqual(one, two);
+  // Orcie's key is the post's seq, so each thread's first answer can carry the same one.
+  for (const threadRef of [one, two]) {
+    assert.deepEqual(await t.h.call("channel.reply", { bindingRef: a.bindingRef, group: a.group, threadRef, text: threadRef, key: "1" }), { ok: true });
+  }
+  // A second app in the same space, with the same thread ref and key.
+  const b = await paired(t, { project: OTHER_PROJECT });
+  assert.deepEqual(await t.h.call("channel.reply", { bindingRef: b.bindingRef, group: b.group, threadRef: one, text: "other app", key: "1" }), { ok: true });
+  assert.deepEqual(t.google.sent.map((m) => m.text), [one, two, "other app"]);
+  assert.deepEqual(t.google.sent.slice(0, 2).map((m) => m.thread), ["spaces/AAA/threads/t1", "spaces/AAA/threads/t2"]);
+  assert.equal(new Set(t.google.sent.map((m) => m.messageId)).size, 3);
+});
+
 test("the service account key never reaches the plugin, and neither does the audience check", async () => {
   const t = await started();
   const b = await paired(t);
