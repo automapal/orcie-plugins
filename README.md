@@ -17,6 +17,7 @@ There are two kinds of plugin (design: automapal/orcie#1440):
 | [`plugins/webhook-notify`](plugins/webhook-notify) | A notification channel that POSTs each notice as JSON to a URL the owner sets at approval. |
 | [`plugins/slack-notify`](plugins/slack-notify) | The official Slack channel: posts each notice to a Slack incoming webhook the owner sets. |
 | [`plugins/chat-bridge`](plugins/chat-bridge) | An example agent plugin: brings an outside chat into a room, and lets an agent answer it. |
+| [`plugins/google-chat`](plugins/google-chat) | The Google Chat channel: binds a Chat space to an agent and answers in the same thread. |
 
 ## Add a plugin
 
