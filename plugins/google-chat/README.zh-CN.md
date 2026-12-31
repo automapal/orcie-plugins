@@ -2,14 +2,15 @@
 
 Orcie 的 Google Chat 渠道。所有者把一个 Chat 聊天室绑定到智能体：聊天室里的人与智能体对话，智能体的回复发回同一个话题。[English](README.md)
 
-仅支持聊天室和文本。不处理私信、卡片、斜杠命令、附件和编辑。设计文档是 automapal/orcie 中的 `docs/design/d1662-chat-channels.md`：流程见 §3，JWT 校验和令牌见 §14。
+支持聊天室、文本和文件。不处理私信、卡片、斜杠命令、Drive 文件和编辑。设计文档是 automapal/orcie 中的 `docs/design/d1662-chat-channels.md`：流程见 §3，JWT 校验和令牌见 §14。文件部分依照 `docs/design/d1794-channel-files.md`（§2-§6）。
 
 ## 流程
 
 1. **配对。** 所有者在 Orcie 中开始一个绑定，得到配对码（`orcie-XXXXXXXX`）和该绑定的钩子 URL。在 Chat 应用的设置里把这个 URL 设为 HTTP 端点，然后把应用加入聊天室，并在那里发送 `@应用 orcie-XXXXXXXX`。Google 调用钩子，插件带着配对码和聊天室调用 `channel.pair`。
 2. **消息。** 此后 Google 从该聊天室发给应用的每条消息都经由同一个钩子到达。插件用 `channel.deliver` 把它交给 Orcie：去掉提及后的文本（`argumentText`）、发送者，以及它所属的 Google 话题。在 Google 话题里的回复会进入该话题对应的 Orcie 线程；新的顶层消息则开始新线程。
 3. **回复。** 智能体的回答以 `channel.reply` 到达。插件向 Orcie 要一个 Chat API 令牌（`oauth.token`），把文本发到同一个 Google 话题里。它用绑定、线程和 Orcie 的 `key` 生成 `messageId` 一并发送，所以重试的回复只发一次（对已有的 id，Google 返回 409）。
-4. **撤销。** 所有者撤销绑定时，会收到 `channel.unbound`，插件随即忘掉该聊天室。该绑定的钩子 URL 不再响应。
+4. **文件。** 见下文[文件](#文件)。
+5. **撤销。** 所有者撤销绑定时，会收到 `channel.unbound`，插件随即忘掉该聊天室。该绑定的钩子 URL 不再响应。
 
 ## 为什么由 Orcie 校验令牌
 
@@ -20,6 +21,20 @@ Google 在每次调用里用 `Authorization: Bearer ...` 中的 JWT 签名。插
 租户是令牌的 `aud`，即 Cloud 项目编号。同一聊天室里的两个 Chat 应用是两个绑定，一个应用的令牌在另一个的 URL 上会被拒绝。
 
 当 Orcie 拒绝一条消息（被屏蔽的发送者、已撤销的绑定、错误的配对码）时，插件记录错误码并向 Google 返回 200。同一事件再发也会被拒绝，重试没有意义。
+
+## 文件
+
+- **传入。** 有人随消息上传的文件会以 `channel.deliver` 上的 `files[]` 交给 Orcie：键是附件的名称（`spaces/S/messages/M/attachments/A`），另附 Google 给出的文件名和内容类型。此时还不下载。智能体打开文件时，Orcie 发来 `channel.file_get`。插件先调用 `attachments.get` 取得媒体资源名，再用带 `saveTo` 的 `fetch` 下载媒体（`/v1/media/...?alt=media`），字节直接进入 Orcie 的槽位，不经过插件。来自其他聊天室的键在询问 Google 之前就会被拒绝（`bad_key`）。只有文件的消息以空文本投递。
+- **传出。** 智能体的文件随 `channel.reply` 以 Orcie 的 `fileRef` 到达。每个文件分别上传（`attachments.upload`，一次指明 `fileRef` 的 multipart `fetch`），然后把文本和所有上传成功的文件作为一条消息发到话题里。回复的结果里每个文件对应一项：`{ok: true}` 或 `{error: code}`，所以一个文件失败不会拖累其他文件。如果没有文件上传成功且没有文本，就什么都不发。
+- **错误。** 404 为 `not_found`，429 为 `rate_limited`，其他非成功响应为 `vendor_error`。Orcie 自己的拒绝（`too_large`、`save_used`、`revoked`）原样传回。
+- **files.js** 包含随附的 `sdk.js` 尚不支持的文件部分：deliver 上的 `files[]`（包括空文本）、`channel.file_get`，以及每个文件的回复结果。等 SDK 的文件辅助函数发布后，删除 `files.js`，由 `main.js` 直接调用它们。
+
+尚未对照真实的 Google Chat API 验证（测试使用假的 Google）：
+
+- `uploadType=multipart` 是否接受 Orcie 的 multipart 请求体（form-data），还是需要 `multipart/related`；
+- 一条消息能否带多个附件；
+- 应用自己的令牌（范围 `chat.bot`）能否上传、调用 `attachments.get` 和下载媒体；
+- `messages.create` 失败后留下的已上传文件如何处理（重试会再上传一次）。
 
 ## 设置
 
@@ -35,7 +50,8 @@ Google 在每次调用里用 `Authorization: Bearer ...` 中的 JWT 签名。插
 ## 限制
 
 - 仅支持聊天室和群聊。与应用的私信会被确认后丢弃。
-- 仅支持文本。不处理卡片、附件、斜杠命令，以及编辑或删除的消息。
+- 支持文本和上传的文件。不处理卡片、Drive 文件、斜杠命令，以及编辑或删除的消息。
+- 文件：每条传入消息最多 10 个（多出的不传），每个最大 25 MB（清单中的 `maxBytes`，即 Google Chat 的上限）。所有者可以按绑定分别开关每个方向。
 - 为了找回 Google 话题，插件每个话题会保留几个 kv 键（`root:` 和 `gthread:`，只含 Google 的 id，不含任何密钥）。kv 无法列出键，所以撤销绑定后它们仍会保留。
 
 ## sdk.js
@@ -51,6 +67,6 @@ esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=nod
 ## 试一试
 
 - `node try.mjs` 扮演 Orcie 一方。它发送配对消息和一条消息，应答各个调用，然后发送一条回复并撤销绑定。
-- `npm test` 让整个流程对着一个会签名调用、会发放令牌的假 Google 运行。它需要一个 Orcie 仓库（`ORCIE_DIR`，见 `tools/check-all.mjs`）。Orcie 一方（包括 Google 的公钥集和令牌）由 SDK 的测试工具提供。
+- `npm test` 让整个流程对着一个会签名调用、会发放令牌的假 Google 运行（`test/main.test.mjs`），并让文件部分对着一个带附件、媒体和上传的假 Chat API 运行（`test/files.test.mjs`）。它需要一个 Orcie 仓库（`ORCIE_DIR`，见 `tools/check-all.mjs`）。Orcie 一方（包括 Google 的公钥集和令牌）由 SDK 的测试工具提供。
 
 [automapal-orcie-frontend]

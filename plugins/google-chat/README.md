@@ -2,14 +2,15 @@
 
 A Google Chat channel for Orcie. The owner binds a Chat space to an agent: people in the space talk to the agent, and its answers go back into the same thread. [简体中文](README.zh-CN.md)
 
-Spaces and text only. Direct messages, cards, slash commands, attachments and edits are left out. The design is `docs/design/d1662-chat-channels.md` in automapal/orcie: §3 for the loop, §14 for the JWT check and the token.
+Spaces, text and files. Direct messages, cards, slash commands, Drive files and edits are left out. The design is `docs/design/d1662-chat-channels.md` in automapal/orcie: §3 for the loop, §14 for the JWT check and the token. Files follow `docs/design/d1794-channel-files.md` (§2-§6).
 
 ## The loop
 
 1. **Pairing.** The owner starts a binding in Orcie and gets a pairing code (`orcie-XXXXXXXX`) and the binding's hook URL. In the Chat app's settings they set that URL as the HTTP endpoint, then add the app to a space and send `@App orcie-XXXXXXXX` there. Google calls the hook, and the plugin calls `channel.pair` with the code and the space.
 2. **Messages.** Every later message Google sends the app from that space comes through the same hook. The plugin sends it to Orcie with `channel.deliver`: the text without the mention (`argumentText`), the sender, and the Google thread it belongs to. A reply inside a Google thread joins that thread's Orcie thread; a new top-level message starts a new one.
 3. **Replies.** The agent's answer arrives as `channel.reply`. The plugin asks Orcie for a Chat API token (`oauth.token`) and posts the text into the same Google thread. It sends a `messageId` made from the binding, the thread and Orcie's `key`, so a retried reply is posted once (Google answers 409 for an id it has).
-4. **Revoking.** When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space. The binding's hook URL stops answering.
+4. **Files.** See [Files](#files) below.
+5. **Revoking.** When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space. The binding's hook URL stops answering.
 
 ## Why Orcie checks the token
 
@@ -20,6 +21,20 @@ Google signs each call with a JWT in `Authorization: Bearer ...`. The plugin doe
 The tenant is the token's `aud`, the Cloud project number. Two Chat apps in one space are two bindings, and one app's token is refused on the other's URL.
 
 When Orcie refuses a message (a blocked sender, a revoked binding, a wrong code), the plugin logs the code and answers Google 200. The same event would be refused again, so there's no point in a retry.
+
+## Files
+
+- **In.** A file someone uploads with a message goes to Orcie as `files[]` on `channel.deliver`: its key is the attachment's name (`spaces/S/messages/M/attachments/A`), plus Google's file name and content type. Nothing is downloaded yet. When the agent opens the file, Orcie sends `channel.file_get`. The plugin calls `attachments.get` for the media resource name, then downloads the media (`/v1/media/...?alt=media`) with `fetch` and `saveTo`, so the bytes go straight into Orcie's slot and never pass through the plugin. A key from another space is refused (`bad_key`) before Google is asked. A message with only files is delivered with empty text.
+- **Out.** The agent's files arrive with `channel.reply` as Orcie `fileRef`s. Each is uploaded (`attachments.upload`, a multipart `fetch` that names the `fileRef`). Then one message goes into the thread with the text and every uploaded file. The reply's result has one entry per file, `{ok: true}` or `{error: code}`, so a file that failed doesn't hold back the rest. If no file went up and there's no text, nothing is posted.
+- **Errors.** 404 is `not_found`, 429 is `rate_limited`, and any other answer is `vendor_error`. Orcie's own refusals (`too_large`, `save_used`, `revoked`) pass through as they are.
+- **files.js** holds the file parts the bundled `sdk.js` doesn't know yet: `files[]` on deliver (including empty text), `channel.file_get`, and the per-file reply results. When the SDK's file helpers land, `files.js` goes and `main.js` calls those instead.
+
+Not yet checked against the real Google Chat API (the tests use a fake Google):
+
+- whether `uploadType=multipart` takes Orcie's multipart body (form-data) or needs `multipart/related`;
+- whether one message can carry more than one attachment;
+- whether the app's own token (scope `chat.bot`) may upload, call `attachments.get` and download media;
+- what happens to uploads left behind when `messages.create` fails (a retry uploads them again).
 
 ## Setting it up
 
@@ -35,7 +50,8 @@ When Orcie refuses a message (a blocked sender, a revoked binding, a wrong code)
 ## Limits
 
 - Spaces and group chats only. Direct messages with the app are acknowledged and dropped.
-- Text only. Cards, attachments, slash commands, and edited or deleted messages aren't handled.
+- Text and uploaded files. Cards, Drive files, slash commands, and edited or deleted messages aren't handled.
+- Files: at most 10 per incoming message (more are left out), and up to 25 MB each (`maxBytes` in the manifest, Google Chat's limit). The owner turns each way on or off per binding.
 - To find a Google thread again, the plugin keeps a few kv keys per thread (`root:` and `gthread:`, Google ids only, nothing secret). kv can't list keys, so they stay after the binding is revoked.
 
 ## sdk.js
@@ -51,6 +67,6 @@ Then put back the comment at the top of the file.
 ## Try it
 
 - `node try.mjs` plays Orcie's side. It sends the pairing message and one message, answers the calls, then sends a reply and revokes the binding.
-- `npm test` runs the loop against a fake Google that signs its calls and hands out tokens. It needs an Orcie checkout (`ORCIE_DIR`, see `tools/check-all.mjs`). Orcie's side, including Google's key set and the token, comes from the SDK's harness.
+- `npm test` runs the loop against a fake Google that signs its calls and hands out tokens (`test/main.test.mjs`), and the file parts against a fake Chat API with attachments, media and uploads (`test/files.test.mjs`). It needs an Orcie checkout (`ORCIE_DIR`, see `tools/check-all.mjs`). Orcie's side, including Google's key set and the token, comes from the SDK's harness.
 
 [automapal-orcie-frontend]

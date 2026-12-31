@@ -1,6 +1,6 @@
 // google-chat against a fake Google: a person in a space sends the pairing code, Google's signed event pairs the space, later
 // messages are delivered to Orcie, the agent's answer is posted back into the same Google thread with a token Orcie got for the
-// app, and revoking the binding unbinds it. Spaces and text only. Run: npm test
+// app, and revoking the binding unbinds it. Text only; files are in files.test.mjs. Run: npm test
 //
 // The harness plays Orcie's side; it comes from the SDK in an Orcie checkout (ORCIE_DIR, see tools/check-all.mjs). The plugin runs
 // on the SDK copy in sdk.js. Google's event signer is the harness's key set (`h.jwks`, d1662 §14.2), and `oauth.token` is answered
