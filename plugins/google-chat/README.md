@@ -4,8 +4,6 @@ A Google Chat channel for Orcie. The owner binds a Chat space to an agent: peopl
 
 Spaces and text only. Direct messages, cards, slash commands, attachments and edits are left out. The design is `docs/design/d1662-chat-channels.md` in automapal/orcie: §3 for the loop, §14 for the JWT check and the token.
 
-> **Needs orcie#1795.** This plugin uses two host calls that core doesn't have yet: `hook.verify` with scheme `jwt-rs256`, and `oauth.token`. Until #1795 lands, Orcie refuses the manifest at install, and `sdk.js` carries a one-line shim for `oauth.token` (marked `PRE-1795`).
-
 ## The loop
 
 1. **Pairing.** The owner starts a binding in Orcie and gets a pairing code (`orcie-XXXXXXXX`) and the binding's hook URL. In the Chat app's settings they set that URL as the HTTP endpoint, then add the app to a space and send `@App orcie-XXXXXXXX` there. Google calls the hook, and the plugin calls `channel.pair` with the code and the space.
@@ -42,7 +40,7 @@ When Orcie refuses a message (a blocked sender, a revoked binding, a wrong code)
 
 ## sdk.js
 
-`sdk.js` is a copy of the Orcie plugin SDK's runtime (`definePlugin`, `PluginError`, `findPairingCode`), bundled so the package runs with nothing installed. Don't edit it by hand, apart from the `PRE-1795` line, which goes when the SDK has `oauth.token`. To rebuild it from an Orcie checkout:
+`sdk.js` is a copy of the Orcie plugin SDK's runtime (`definePlugin`, `PluginError`, `findPairingCode`), bundled so the package runs with nothing installed. Don't edit it by hand. To rebuild it from an Orcie checkout:
 
 ```sh
 esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=node20 --format=cjs --outfile=sdk.js
@@ -53,6 +51,6 @@ Then put back the comment at the top of the file.
 ## Try it
 
 - `node try.mjs` plays Orcie's side. It sends the pairing message and one message, answers the calls, then sends a reply and revokes the binding.
-- `npm test` runs the loop against a fake Google that signs its calls and hands out tokens. It needs an Orcie checkout (`ORCIE_DIR`, see `tools/check-all.mjs`). Until #1795 lands, the test file plays the two new host calls itself; the install check is marked todo.
+- `npm test` runs the loop against a fake Google that signs its calls and hands out tokens. It needs an Orcie checkout (`ORCIE_DIR`, see `tools/check-all.mjs`). Orcie's side, including Google's key set and the token, comes from the SDK's harness.
 
 [automapal-orcie-frontend]

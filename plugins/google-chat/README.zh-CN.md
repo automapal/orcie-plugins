@@ -4,8 +4,6 @@ Orcie 的 Google Chat 渠道。所有者把一个 Chat 聊天室绑定到智能�
 
 仅支持聊天室和文本。不处理私信、卡片、斜杠命令、附件和编辑。设计文档是 automapal/orcie 中的 `docs/design/d1662-chat-channels.md`：流程见 §3，JWT 校验和令牌见 §14。
 
-> **依赖 orcie#1795。** 本插件用到两个核心尚未提供的宿主调用：scheme 为 `jwt-rs256` 的 `hook.verify`，以及 `oauth.token`。在 #1795 合并之前，Orcie 安装时会拒绝此清单，`sdk.js` 里也有一行为 `oauth.token` 加的临时代码（标记为 `PRE-1795`）。
-
 ## 流程
 
 1. **配对。** 所有者在 Orcie 中开始一个绑定，得到配对码（`orcie-XXXXXXXX`）和该绑定的钩子 URL。在 Chat 应用的设置里把这个 URL 设为 HTTP 端点，然后把应用加入聊天室，并在那里发送 `@应用 orcie-XXXXXXXX`。Google 调用钩子，插件带着配对码和聊天室调用 `channel.pair`。
@@ -42,7 +40,7 @@ Google 在每次调用里用 `Authorization: Bearer ...` 中的 JWT 签名。插
 
 ## sdk.js
 
-`sdk.js` 是 Orcie 插件 SDK 运行时（`definePlugin`、`PluginError`、`findPairingCode`）的副本，打包在一起，使插件无需安装任何东西即可运行。除 `PRE-1795` 那一行（SDK 提供 `oauth.token` 后删除）外，不要手动编辑。要从 Orcie 仓库重新构建：
+`sdk.js` 是 Orcie 插件 SDK 运行时（`definePlugin`、`PluginError`、`findPairingCode`）的副本，打包在一起，使插件无需安装任何东西即可运行。不要手动编辑。要从 Orcie 仓库重新构建：
 
 ```sh
 esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=node20 --format=cjs --outfile=sdk.js
@@ -53,6 +51,6 @@ esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=nod
 ## 试一试
 
 - `node try.mjs` 扮演 Orcie 一方。它发送配对消息和一条消息，应答各个调用，然后发送一条回复并撤销绑定。
-- `npm test` 让整个流程对着一个会签名调用、会发放令牌的假 Google 运行。它需要一个 Orcie 仓库（`ORCIE_DIR`，见 `tools/check-all.mjs`）。在 #1795 合并之前，测试文件自己扮演这两个新的宿主调用；安装检查标记为 todo。
+- `npm test` 让整个流程对着一个会签名调用、会发放令牌的假 Google 运行。它需要一个 Orcie 仓库（`ORCIE_DIR`，见 `tools/check-all.mjs`）。Orcie 一方（包括 Google 的公钥集和令牌）由 SDK 的测试工具提供。
 
 [automapal-orcie-frontend]

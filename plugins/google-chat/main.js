@@ -21,7 +21,6 @@ const { definePlugin, PluginError, findPairingCode } = require("./sdk.js");
 const API = "https://chat.googleapis.com/v1";
 const CHANNEL = "spaces";
 const SCOPE = "https://www.googleapis.com/auth/chat.bot";
-const JWT = { type: "jwt-rs256", header: "authorization", prefix: "Bearer " };
 // Vendor ids Orcie takes: printable ASCII, at most 128 characters (d1662 §3.2).
 const VENDOR_ID = /^[\x21-\x7e]{1,128}$/;
 const SPACE_NAME = /^spaces\/[A-Za-z0-9_-]{1,100}$/;
@@ -70,11 +69,8 @@ function readEvent(body) {
 
 /** The Chat API's Authorization value, from Orcie: the plugin never holds CHAT_KEY. */
 async function bearer(orcie) {
-  // orcie.oauth.bearer is the SDK helper orcie#1795 slice (c) adds; until then, the raw call.
-  if (typeof orcie.oauth?.bearer === "function") return orcie.oauth.bearer({ slot: "CHAT_KEY", scope: SCOPE });
-  let res;
   try {
-    res = await orcie.oauth.token({ slot: "CHAT_KEY", scope: SCOPE });
+    return await orcie.oauth.bearer({ slot: "CHAT_KEY", scope: SCOPE });
   } catch (err) {
     if (err instanceof PluginError) {
       // rate_limited is worth a retry; anything else (no_secret, token_refused, bad_key...) is the key or Google's token endpoint.
@@ -82,8 +78,6 @@ async function bearer(orcie) {
     }
     throw err;
   }
-  if (!str(res?.accessToken)) throw new PluginError("vendor_error", { message: "no Chat API token" });
-  return `Bearer ${res.accessToken}`;
 }
 
 const plugin = definePlugin({
@@ -91,7 +85,7 @@ const plugin = definePlugin({
     async events(req, orcie) {
       // A channel's hook is reached only through a binding's own URL, so these are always set; a direct call is a 404 in Orcie.
       if (req.bindingRef === undefined || req.requestId === undefined) return { status: 404 };
-      const check = await orcie.hook.verify({ requestId: req.requestId, scheme: JWT, slot: "CHAT_AUD" });
+      const check = await orcie.hook.verifyJwt({ requestId: req.requestId, header: "authorization", prefix: "Bearer ", slot: "CHAT_AUD" });
       if (!check.ok) return { status: 401 };
       const tenant = audOf(req.headers.authorization);
       if (tenant === undefined) return { status: 401 };

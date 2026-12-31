@@ -3,11 +3,11 @@
 // app, and revoking the binding unbinds it. Spaces and text only. Run: npm test
 //
 // The harness plays Orcie's side; it comes from the SDK in an Orcie checkout (ORCIE_DIR, see tools/check-all.mjs). The plugin runs
-// on the SDK copy in sdk.js. Two host calls this plugin needs are not in the harness yet: `hook.verify` scheme jwt-rs256 and
-// `oauth.token` (d1662 §14, orcie#1795). `orcieFakes` below plays them the way §14.2 and §14.3 say core does, until #1795 slice (b)
-// adds `harness.jwks` and slice (c) the fake token endpoint; then these tests move to those and the fakes go. [automapal-orcie-frontend]
+// on the SDK copy in sdk.js. Google's event signer is the harness's key set (`h.jwks`, d1662 §14.2), and `oauth.token` is answered
+// with tokens the fake Chat API below accepts; signing in with CHAT_KEY and caching the token are core's part (§14.3), tested in
+// Orcie. [automapal-orcie-frontend]
 import assert from "node:assert/strict";
-import { createPublicKey, createSign, createVerify, generateKeyPairSync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -26,39 +26,28 @@ const OTHER_PROJECT = "999999999999";
 const SCOPE = "https://www.googleapis.com/auth/chat.bot";
 const entry = manifest.ports.channels[0];
 const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
-const rsa = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
 
-// The app's service account key, as the owner pastes it into CHAT_KEY (§14.1). Its private half must never reach the plugin.
-const appKey = rsa();
-const APP_PEM = appKey.privateKey.export({ type: "pkcs8", format: "pem" });
-const CHAT_KEY = JSON.stringify({ clientId: "orcie-bot@acme-chat.iam.gserviceaccount.com", privateKey: APP_PEM, keyId: "sa1" });
+// The app's service account key, as the owner pastes it into CHAT_KEY (§14.1). Only Orcie reads it; the plugin must never see it.
+const CHAT_KEY = JSON.stringify({ clientId: "orcie-bot@acme-chat.iam.gserviceaccount.com", privateKey: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n", keyId: "sa1" });
 
-/** A made-up Google: Chat's event signer with its key set, the OAuth token endpoint, and the Chat API's messages.create. */
-function fakeGoogle() {
-  const signer = rsa();
-  const stranger = rsa();
-  const jwks = { keys: [{ ...signer.publicKey.export({ format: "jwk" }), kid: "g1", alg: "RS256", use: "sig" }] };
+/** A made-up Google: the Chat events (signed with the harness's key set) and the Chat API's messages.create. */
+function fakeGoogle(jwks) {
   const tokens = new Map(); // access token -> expiry
   const sent = [];
   const ids = new Set();
   let chatAnswer = 200;
-  let tokenAnswer = 200;
   let nextThread = 1;
-  const sign = (header, claims, key) => {
-    const head = `${b64(header)}.${b64(claims)}`;
-    return `${head}.${createSign("RSA-SHA256").update(head).sign(key, "base64url")}`;
-  };
   return {
-    jwks, sent, tokens,
-    tokenCalls: 0,
+    sent,
     chatAnswerWith(status) { chatAnswer = status; },
-    tokenAnswerWith(status) { tokenAnswer = status; },
-    /** A JWT as Google Chat signs it; `claims`, `header` and `key` override for the bad cases. */
-    jwt({ claims = {}, header = {}, key = signer.privateKey, at = T0 } = {}) {
-      const s = Math.floor(at / 1000);
-      return sign({ alg: "RS256", kid: "g1", typ: "JWT", ...header }, { iss: "chat@system.gserviceaccount.com", aud: PROJECT, iat: s, exp: s + 3600, ...claims }, key);
+    /** An access token for the Chat API, as Google's token endpoint hands one to Orcie. */
+    issue(now) {
+      const accessToken = `ya29.${randomBytes(12).toString("base64url")}`;
+      tokens.set(accessToken, now + 3600_000);
+      return { accessToken, expiresAt: now + 3600_000 };
     },
-    strangerKey: stranger.privateKey,
+    /** A JWT as Google Chat signs it, for project `aud`. */
+    jwt(claims = {}, o) { return jwks.sign({ aud: PROJECT, ...claims }, o); },
     /** The hook call Google makes for one event. `message` and `space` merge into a plain text message in space AAA. */
     event({ type = "MESSAGE", message = {}, space = {}, user = {}, auth } = {}) {
       const u = { name: "users/111", displayName: "Ana", type: "HUMAN", ...user };
@@ -71,20 +60,7 @@ function fakeGoogle() {
       const authorization = auth === undefined ? `Bearer ${this.jwt()}` : auth;
       return { headers: { ...(authorization !== null ? { Authorization: authorization } : {}), "Content-Type": "application/json" }, body };
     },
-    /** oauth2.googleapis.com/token: checks the signed assertion like Google does, and hands out an hour's token. */
-    token(assertion, now) {
-      this.tokenCalls++;
-      const [h, c, sig] = assertion.split(".");
-      const claims = JSON.parse(Buffer.from(c, "base64url"));
-      const ok = createVerify("RSA-SHA256").update(`${h}.${c}`).verify(appKey.publicKey, sig, "base64url");
-      const s = Math.floor(now / 1000);
-      if (!ok || claims.aud !== manifest.oauth.tokenUrl || claims.scope !== SCOPE || claims.exp <= s) return { status: 400 };
-      if (tokenAnswer !== 200) return { status: tokenAnswer };
-      const accessToken = `ya29.${randomBytes(12).toString("base64url")}`;
-      tokens.set(accessToken, now + 3600_000);
-      return { status: 200, body: { access_token: accessToken, expires_in: 3600, token_type: "Bearer" } };
-    },
-    /** chat.googleapis.com: POST /v1/{space}/messages, under a token from the endpoint above. */
+    /** chat.googleapis.com: POST /v1/{space}/messages, under a token Orcie got for the app. */
     fetch(req, now) {
       const url = new URL(req.url);
       const m = url.pathname.match(/^\/v1\/(spaces\/[^/]+)\/messages$/);
@@ -103,121 +79,28 @@ function fakeGoogle() {
   };
 }
 
-/**
- * The two #1795 host calls, played for the harness (see the top of the file). `answer` sees each plugin call first:
- * - `hook.verify` with jwt-rs256 runs the §14.2 checks against the fake key set and the request's binding's audience slot. Only
- *   the harness can mark a requestId verified for `channel.deliver`, so a token that checks out is handed on as a built-in
- *   `token` verify of the `x-harness-jwt` header, which `send()` below sets to the binding's audience. A bad token never gets there.
- * - `oauth.token` runs §14.3: the scope must be declared, the slot must be the binding's key slot, the cache keeps a token while it
- *   has more than 60 s left, and otherwise it signs an assertion with CHAT_KEY and posts it to the fake token endpoint.
- */
-function orcieFakes(google, clock) {
-  let h;
-  const verifies = [];
-  const oauth = [];
-  const cache = new Map();
-  const sent = (requestId) => h.toPlugin.find((m) => m.method === "hook.request" && m.params.requestId === requestId)?.params;
-  /** The binding the plugin is handling now: the last hook.request or channel.reply the harness sent it (§14.3 scope). */
-  const handling = () => h.toPlugin.findLast((m) => m.method === "hook.request" || m.method === "channel.reply")?.params.bindingRef;
-
-  function checkJwt(req, scheme, aud) {
-    const fail = (code) => ({ ok: false, code });
-    const raw = req.headers[scheme.header.toLowerCase()];
-    if (raw === undefined) return fail("no_header");
-    if (scheme.prefix !== undefined && !raw.startsWith(scheme.prefix)) return fail("bad_signature");
-    const parts = raw.slice(scheme.prefix?.length ?? 0).split(".");
-    if (parts.length !== 3 || raw.length > 8192) return fail("bad_signature");
-    let head, claims;
-    try { head = JSON.parse(Buffer.from(parts[0], "base64url")); claims = JSON.parse(Buffer.from(parts[1], "base64url")); } catch { return fail("bad_signature"); }
-    if (head.alg !== "RS256" || typeof head.kid !== "string") return fail("bad_signature");
-    const jwk = google.jwks.keys.find((k) => k.kid === head.kid && k.kty === "RSA");
-    if (jwk === undefined) return fail("bad_signature");
-    const good = createVerify("RSA-SHA256").update(`${parts[0]}.${parts[1]}`).verify(createPublicKey({ key: jwk, format: "jwk" }), parts[2], "base64url");
-    if (!good) return fail("bad_signature");
-    const s = clock() / 1000;
-    const skew = 300;
-    if (typeof claims.exp !== "number" || claims.exp < s - skew) return fail("stale");
-    if ((claims.nbf !== undefined && !(claims.nbf <= s + skew)) || (claims.iat !== undefined && !(claims.iat <= s + skew))) return fail("stale");
-    const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (claims.iss !== entry.jwt.issuer || !auds.includes(aud)) return fail("bad_signature");
-    return { ok: true };
-  }
-
-  async function verify(p) {
-    const req = sent(p.requestId);
-    const row = h.bindings.find((b) => b.bindingRef === req?.bindingRef);
-    const slot = entry.secrets.find((s) => s.name === p.slot);
-    let result;
-    if (req === undefined) result = { ok: false, code: "no_request" };
-    else if (row === undefined || slot?.audience !== true) result = { ok: false, code: "secret_scope" };
-    else if (!row.secrets[p.slot]) result = { ok: false, code: "no_secret" };
-    else result = checkJwt(req, p.scheme, row.secrets[p.slot]);
-    verifies.push({ requestId: p.requestId, slot: p.slot, result });
-    if (!result.ok) return result;
-    return h.asPlugin("hook.verify", { requestId: p.requestId, scheme: { type: "token", header: "x-harness-jwt" }, slot: p.slot });
-  }
-
-  async function token(p) {
-    const refuse = (code) => ({ error: { code } });
-    oauth.push(p);
-    if (!manifest.oauth.scopes.includes(p.scope)) return refuse("bad_scope");
-    const row = h.bindings.find((b) => b.bindingRef === handling());
-    if (row === undefined || row.state !== "on" || entry.secrets.find((s) => s.name === p.slot)?.key !== "rs256") return refuse("secret_scope");
-    const key = row.secrets[p.slot];
-    if (!key) return refuse("no_secret");
-    const id = `${row.bindingRef}\n${p.slot}\n${p.scope}`;
-    const kept = cache.get(id);
-    if (kept !== undefined && kept.expiresAt - clock() > 60_000) return kept;
-    const { clientId, privateKey, keyId } = JSON.parse(key);
-    const s = Math.floor(clock() / 1000);
-    const head = `${b64({ alg: "RS256", typ: "JWT", ...(keyId ? { kid: keyId } : {}) })}.${b64({ iss: clientId, sub: clientId, aud: manifest.oauth.tokenUrl, scope: p.scope, iat: s, exp: s + 300, jti: randomBytes(16).toString("hex") })}`;
-    const assertion = `${head}.${createSign("RSA-SHA256").update(head).sign(privateKey, "base64url")}`;
-    const res = google.token(assertion, clock());
-    if (res.status === 429) return refuse("rate_limited");
-    if (res.status !== 200) return refuse("token_refused");
-    const out = { accessToken: res.body.access_token, expiresAt: clock() + res.body.expires_in * 1000 };
-    cache.set(id, out);
-    return out;
-  }
-
-  return {
-    verifies, oauth,
-    attach(harness) { h = harness; },
-    answer(method, p) {
-      if (method === "hook.verify" && p.scheme?.type === "jwt-rs256") return verify(p);
-      if (method === "oauth.token") return token(p).then((r) => { if (r.error) throw Object.assign(new Error(r.error.code), { pluginError: r.error.code }); return r; });
-      return undefined;
-    },
-  };
-}
-
 async function started() {
-  const google = fakeGoogle();
   let now = T0;
   const clock = () => now;
-  const fakes = orcieFakes(google, clock);
-  const { PluginError } = await import(pathToFileURL(join(orcieDir, "packages", "plugin-sdk", "dist", "index.js")).href);
+  let google;
+  let refusal = null; // set to a code to have oauth.token refuse, as core does
   const h = pluginHarness(plugin, {
     pluginId: "google-chat", grants: { ports: manifest.ports, net: manifest.net }, now: clock,
     fetch: (req) => google.fetch(req, now),
-    answer: (method, p) => {
-      const own = fakes.answer(method, p);
-      // A refused oauth.token goes back to the plugin as a PluginError, like any host refusal.
-      return own instanceof Promise ? own.catch((e) => { throw e.pluginError ? new PluginError(e.pluginError) : e; }) : own;
-    },
+    oauth: () => (refusal !== null ? { error: { code: refusal } } : google.issue(now)),
   });
-  fakes.attach(h);
+  google = fakeGoogle(h.jwks);
   await h.start();
   /** Google's hook call on binding `b`'s URL. */
-  const send = (b, ev) => h.channelHook(b.hookKey, { ...ev, headers: { ...ev.headers, "x-harness-jwt": b.secrets.CHAT_AUD ?? "" } });
-  return { h, google, fakes, send, tick: (ms) => { now += ms; } };
+  const send = (b, ev) => h.channelHook(b.hookKey, ev);
+  return { h, google, send, tokenRefuses(code) { refusal = code; } };
 }
 
 /** Start a binding, as the owner would, and pair space AAA by mentioning the app with its code there. */
 async function paired(t, { project = PROJECT, space = {} } = {}) {
   const code = t.h.pairingCode("spaces", { secrets: { CHAT_AUD: project, CHAT_KEY } });
   const pending = t.h.bindings.find((b) => b.code === code);
-  const auth = `Bearer ${t.google.jwt({ claims: { aud: project } })}`;
+  const auth = `Bearer ${t.google.jwt({ aud: project })}`;
   const res = await t.send(pending, t.google.event({
     auth, space,
     message: { name: `${space.name ?? "spaces/AAA"}/messages/m0`, text: `@Orcie ${code}`, argumentText: ` ${code}`, thread: { name: `${space.name ?? "spaces/AAA"}/threads/t0` } },
@@ -230,7 +113,7 @@ async function paired(t, { project = PROJECT, space = {} } = {}) {
 
 const mentioned = { annotations: [{ type: "USER_MENTION", userMention: { user: { name: "users/app", type: "BOT" } } }] };
 
-test("the manifest passes the install check", { todo: "orcie#1795: jwt, audience and key slots, and oauth are refused until slices (b) and (c) land" }, () => {
+test("the manifest passes the install check", () => {
   const r = validateManifest(manifest);
   assert.ok(r.ok, JSON.stringify(r.errors ?? r));
 });
@@ -251,7 +134,7 @@ test("mentioning the app with the pairing code in a space pairs it, under the pr
   const t = await started();
   const b = await paired(t);
   assert.deepEqual([b.tenant, b.group, b.groupLabel], [PROJECT, "spaces/AAA", "Acme support"]);
-  assert.deepEqual(t.fakes.verifies.map((v) => [v.slot, v.result]), [["CHAT_AUD", { ok: true }]]);
+  assert.deepEqual(t.h.verifies.map((v) => [v.slot, v.result]), [["CHAT_AUD", { ok: true }]]);
   assert.equal(t.h.deliveries.length, 0, "the code is not a message for the agent");
 });
 
@@ -309,8 +192,7 @@ test("the agent's answer goes into the same Google thread, once, with a token Or
     ["spaces/AAA", "spaces/AAA/threads/t1", "Found it.", "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"],
   ]);
   assert.ok(t.google.sent.every((s) => /^client-[0-9a-f]{56}$/.test(s.messageId)));
-  assert.deepEqual(t.fakes.oauth, [{ slot: "CHAT_KEY", scope: SCOPE }, { slot: "CHAT_KEY", scope: SCOPE }]);
-  assert.equal(t.google.tokenCalls, 1, "the second reply uses the cached token");
+  assert.deepEqual(t.h.oauthCalls, [{ slot: "CHAT_KEY", scope: SCOPE }, { slot: "CHAT_KEY", scope: SCOPE }]);
 });
 
 test("a retried reply (same key) is posted once", async () => {
@@ -330,7 +212,7 @@ test("the service account key never reaches the plugin, and neither does the aud
   await t.send(b, t.google.event());
   await t.h.reply(b.bindingRef, { text: "ok" });
   const seen = JSON.stringify(t.h.toPlugin) + JSON.stringify(t.h.fetches);
-  assert.ok(!seen.includes("PRIVATE KEY") && !seen.includes(APP_PEM.split("\n")[1]));
+  assert.ok(t.google.sent.length === 1 && !seen.includes("PRIVATE KEY") && !seen.includes("sa1"));
 });
 
 test("direct messages, other event types and messages from bots are acknowledged and not delivered", async () => {
@@ -355,20 +237,36 @@ test("a token Orcie doesn't accept is a 401 and nothing is delivered", async () 
   const b = await paired(t);
   const g = t.google;
   const s = Math.floor(T0 / 1000);
+  const good = g.jwt().split(".");
   const cases = {
     no_header: g.event({ auth: null }),
     not_bearer: g.event({ auth: `Basic ${g.jwt()}` }),
-    other_key: g.event({ auth: `Bearer ${g.jwt({ key: g.strangerKey })}` }),
-    alg_none: g.event({ auth: `Bearer ${b64({ alg: "none", kid: "g1" })}.${b64({ iss: entry.jwt.issuer, aud: PROJECT, exp: s + 60 })}.` }),
-    unknown_kid: g.event({ auth: `Bearer ${g.jwt({ header: { kid: "nope" } })}` }),
-    wrong_iss: g.event({ auth: `Bearer ${g.jwt({ claims: { iss: "someone@example.com" } })}` }),
-    other_bot: g.event({ auth: `Bearer ${g.jwt({ claims: { aud: OTHER_PROJECT } })}` }),
-    expired: g.event({ auth: `Bearer ${g.jwt({ at: T0 - 2 * 3600_000 })}` }),
-    future: g.event({ auth: `Bearer ${g.jwt({ claims: { iat: s + 3600, nbf: s + 3600 } })}` }),
+    tampered: g.event({ auth: `Bearer ${good[0]}.${b64({ ...JSON.parse(Buffer.from(good[1], "base64url")), aud: OTHER_PROJECT })}.${good[2]}` }),
+    alg_none: g.event({ auth: `Bearer ${g.jwt({}, { alg: "none" })}` }),
+    alg_hs256: g.event({ auth: `Bearer ${g.jwt({}, { alg: "HS256" })}` }),
+    unknown_kid: g.event({ auth: `Bearer ${g.jwt({}, { kid: "nope" })}` }),
+    wrong_iss: g.event({ auth: `Bearer ${g.jwt({ iss: "someone@example.com" })}` }),
+    other_bot: g.event({ auth: `Bearer ${g.jwt({ aud: OTHER_PROJECT })}` }),
+    expired: g.event({ auth: `Bearer ${g.jwt({ iat: s - 7200, exp: s - 3600 })}` }),
+    future: g.event({ auth: `Bearer ${g.jwt({ iat: s + 3600, nbf: s + 3600 })}` }),
   };
   for (const [name, ev] of Object.entries(cases)) assert.equal((await t.send(b, ev)).status, 401, name);
-  assert.deepEqual(t.fakes.verifies.slice(1).map((v) => v.result.code), ["no_header", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "stale", "stale"]);
+  assert.deepEqual(t.h.verifies.slice(1).map((v) => v.result.code), ["no_header", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "bad_signature", "stale", "stale"]);
   assert.equal(t.h.deliveries.length, 0);
+});
+
+test("after Google rotates its key an old token is a 401, and a new one is delivered; no key set is a 401 too", async () => {
+  const t = await started();
+  const b = await paired(t);
+  const old = t.google.event();
+  t.h.jwks.rotate();
+  assert.equal((await t.send(b, old)).status, 401);
+  t.h.jwks.fail();
+  assert.equal((await t.send(b, t.google.event({ message: { name: "spaces/AAA/messages/m2" } }))).status, 401);
+  t.h.jwks.fail(false);
+  assert.equal((await t.send(b, t.google.event({ message: { name: "spaces/AAA/messages/m3" } }))).status, 200);
+  assert.deepEqual(t.h.verifies.slice(1).map((v) => v.result.code ?? "ok"), ["bad_signature", "no_keys", "ok"]);
+  assert.deepEqual(t.h.deliveries.map((d) => d.message), ["spaces/AAA/messages/m3"]);
 });
 
 test("one app's token can't deliver to another app's binding in the same space", async () => {
@@ -397,11 +295,11 @@ test("token and Chat API errors come back to Orcie as rate_limited or vendor_err
   const t = await started();
   const b = await paired(t);
   await t.send(b, t.google.event());
-  t.google.tokenAnswerWith(500);
-  assert.deepEqual(await t.h.reply(b.bindingRef, { text: "x" }), { error: { code: "vendor_error" } });
-  t.google.tokenAnswerWith(429);
-  assert.deepEqual(await t.h.reply(b.bindingRef, { text: "x" }), { error: { code: "rate_limited" } });
-  t.google.tokenAnswerWith(200);
+  for (const [refused, code] of [["token_refused", "vendor_error"], ["no_secret", "vendor_error"], ["rate_limited", "rate_limited"]]) {
+    t.tokenRefuses(refused);
+    assert.deepEqual(await t.h.reply(b.bindingRef, { text: "x" }), { error: { code } }, refused);
+  }
+  t.tokenRefuses(null);
   t.google.chatAnswerWith(429);
   assert.deepEqual(await t.h.reply(b.bindingRef, { text: "x" }), { error: { code: "rate_limited" } });
   t.google.chatAnswerWith(500);
@@ -409,17 +307,6 @@ test("token and Chat API errors come back to Orcie as rate_limited or vendor_err
   t.google.chatAnswerWith(200);
   assert.deepEqual(await t.h.reply(b.bindingRef, { text: "x" }), { ok: true });
   assert.equal(t.google.sent.length, 1);
-});
-
-test("an expiring token is renewed: the cache keeps it only while it has more than 60 s left", async () => {
-  const t = await started();
-  const b = await paired(t);
-  await t.send(b, t.google.event());
-  await t.h.reply(b.bindingRef, { text: "one" });
-  t.tick(3600_000 - 59_000);
-  await t.h.reply(b.bindingRef, { text: "two" });
-  assert.equal(t.google.tokenCalls, 2);
-  assert.equal(t.google.sent.length, 2);
 });
 
 test("revoking the binding unbinds the space; a later reply is dropped and Google's events no longer arrive", async () => {
@@ -431,13 +318,4 @@ test("revoking the binding unbinds the space; a later reply is dropped and Googl
   assert.equal(t.h.kv.has(`space:${b.bindingRef}`), false);
   assert.deepEqual(await t.h.reply(b.bindingRef, { text: "late" }), { dropped: "revoked" });
   assert.deepEqual(await t.send(b, t.google.event({ message: { name: "spaces/AAA/messages/m9" } })), { status: 404 });
-});
-
-// Keep the helper honest: the fake verify refuses the cases §14.2 lists before it hands anything to the harness.
-test("the fake jwt-rs256 verify needs the binding's audience slot", async () => {
-  const t = await started();
-  const b = await paired(t);
-  await t.send(b, t.google.event());
-  const requestId = t.h.toPlugin.findLast((m) => m.method === "hook.request").params.requestId;
-  assert.deepEqual(await t.h.asPlugin("hook.verify", { requestId, scheme: { type: "jwt-rs256", header: "authorization", prefix: "Bearer " }, slot: "CHAT_KEY" }), { ok: false, code: "secret_scope" });
 });

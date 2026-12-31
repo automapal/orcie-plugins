@@ -1,8 +1,7 @@
 // A copy of the Orcie plugin SDK runtime (@orcie/plugin-sdk definePlugin, PluginError, findPairingCode), bundled so the package
-// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (main be44ccabe) with:
+// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (main 9a083979b) with:
 //   esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=node20 --format=cjs --outfile=sdk.js
-// One hand edit, marked PRE-1795 below: `orcie.oauth.token`, until orcie#1795 slice (c) ships it in the SDK; then rebuild and drop
-// the edit. Replace the file with `require("@orcie/plugin-sdk")` once the SDK is published (plugin-host.md §10.1). [automapal-orcie-frontend]
+// No hand edits. Replace the file with `require("@orcie/plugin-sdk")` once the SDK is published (plugin-host.md §10.1). [automapal-orcie-frontend]
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -390,7 +389,30 @@ var PLUGIN_CHAT_CHANNEL_LIMITS = {
   hookKeyChars: 22,
   verifiesPerRequest: 4,
   requestIdTtlMs: 6e4,
-  timestampWindowMs: 5 * 60 * 1e3
+  timestampWindowMs: 5 * 60 * 1e3,
+  /** #1795 §14.1/§14.2 [automapal-orcie-be]: `jwt-rs256`: the token, the key set, skew, the key-set cache and its fetch. */
+  issuerChars: 255,
+  audienceChars: 255,
+  jwtTokenBytes: 8192,
+  jwksBytes: 65536,
+  jwtSkewMs: 5 * 60 * 1e3,
+  jwksMinMs: 5 * 60 * 1e3,
+  jwksMaxMs: 24 * 60 * 60 * 1e3,
+  jwksDefaultMs: 60 * 60 * 1e3,
+  jwksRefetchMs: 60 * 1e3,
+  jwksStaleMs: 24 * 60 * 60 * 1e3,
+  jwksTimeoutMs: 1e4
+};
+var PLUGIN_OAUTH_LIMITS = {
+  perMinute: 30,
+  marginMs: 6e4,
+  responseMaxBytes: 64 * 1024,
+  scopes: 8,
+  scopeChars: 200,
+  tokenChars: 4096,
+  assertionSeconds: 300,
+  expiresInMin: 60,
+  expiresInMax: 86400
 };
 var PLUGIN_CHANNEL_PAIR_CODE = /^orcie-[0-9A-HJKMNP-TV-Z]{8}$/;
 var PLUGIN_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -585,9 +607,18 @@ function definePlugin(def) {
           return call("channel.deliver", p);
         }
       },
-      hook: { verify: (p) => call("hook.verify", p) },
-      // PRE-1795: the d1662 §14.3 host call, until orcie#1795 slice (c) adds it (and orcie.oauth.bearer) to the SDK.
-      oauth: { token: (p) => call("oauth.token", p) }
+      hook: {
+        verify: (p) => call("hook.verify", p),
+        verifyJwt: (p) => call("hook.verify", { requestId: p.requestId, slot: p.slot, scheme: { type: "jwt-rs256", header: p.header, ...p.prefix !== void 0 ? { prefix: p.prefix } : {} } })
+      },
+      oauth: {
+        token: (p) => call("oauth.token", p),
+        async bearer(p) {
+          const r = await call("oauth.token", p);
+          if ("error" in r) throw new PluginError(r.error.code);
+          return `Bearer ${r.accessToken}`;
+        }
+      }
     };
     function channelDef(id) {
       return id !== void 0 && def.channels !== void 0 && Object.hasOwn(def.channels, id) ? def.channels[id] : void 0;
