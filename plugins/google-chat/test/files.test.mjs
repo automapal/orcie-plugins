@@ -307,13 +307,40 @@ test("if the message can't be posted the whole reply fails, and Orcie's retry wi
   t.google.answers.message = 500;
   assert.deepEqual(await t.h.reply(t.b.bindingRef, { text: "Retry me.", thread: threadRef, files: [outFile("a.pdf")] }), { error: { code: "vendor_error" } });
   assert.equal(t.google.uploads.length, 1, "the file was uploaded before the post failed");
-  // Orcie's retry reuses the key. The harness mints fileRefs per reply, so it can't resend that key with files; the resend here
-  // is the same key with the text, which is what the plugin keys the post on (Google's messageId).
+  // Orcie's retry reuses the key. This resend is the same key with the text, which is what the plugin keys the post on (Google's
+  // messageId); the next test resends the files too.
   const { files, ...again } = t.h.toPlugin.findLast((m) => m.method === "channel.reply").params;
   t.google.answers.message = 200;
   assert.deepEqual(await t.h.call("channel.reply", again), { ok: true });
   assert.deepEqual(await t.h.call("channel.reply", again), { ok: true });
   assert.equal(t.google.sent.length, 1);
+});
+
+test("a same-key retry that carries files posts once", async () => {
+  // Orcie gives up waiting on the first attempt and retries the reply with the same key while that attempt is still out, so the
+  // harness's fileRefs are still good and the retry carries the same files. The first attempt's post is held until the retry
+  // has posted; Google then answers it 409 for the messageId it already has.
+  let retried;
+  let t;
+  t = await started({ fetch: (req) => {
+    if (retried !== undefined || req.method !== "POST" || !/\/v1\/spaces\/[^/]+\/messages$/.test(new URL(req.url).pathname)) return undefined;
+    const params = t.h.toPlugin.findLast((m) => m.method === "channel.reply").params;
+    retried = t.h.call("channel.reply", params);
+    return retried.then(() => t.google.fetch(req));
+  } });
+  const threadRef = await threadOf(t);
+  const first = await t.h.reply(t.b.bindingRef, { text: "Here you go.", thread: threadRef, files: [outFile("a.pdf"), outFile("b.png", "image/png")] });
+  const both = { ok: true, files: [{ ok: true }, { ok: true }] };
+  assert.deepEqual(await retried, both);
+  assert.deepEqual(first, both);
+  const keys = t.h.toPlugin.filter((m) => m.method === "channel.reply").map((m) => [m.params.key, m.params.files.map((f) => f.fileRef)]);
+  assert.equal(keys.length, 2);
+  assert.deepEqual(keys[1], keys[0], "the retry has the same key and the same files");
+  // Each attempt uploads its files (Google keeps an upload until a message names it); only one message goes into the thread.
+  assert.deepEqual(t.google.uploads.map((u) => u.filename), ["a.pdf", "b.png", "a.pdf", "b.png"]);
+  assert.equal(t.google.sent.length, 1);
+  assert.equal(t.google.sent[0].text, "Here you go.");
+  assert.equal(t.google.sent[0].attachment.length, 2);
 });
 
 test("a reply without files answers as before, with no files[]", async () => {
@@ -333,11 +360,16 @@ test("the plugin's stdio serve() answers channel.file_get too", async () => {
   plugin.serve({ input, output });
   input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "channel.file_get", params: { bindingRef: "cb_1", key: "spaces/AAA/messages/m1/attachments/a1", saveRef: "sv_1" } })}\n`);
   await new Promise((r) => setImmediate(r));
+  // The SDK first reads the binding it kept at pairing, to find the channel.
+  const place = JSON.parse(lines[0]);
+  assert.deepEqual([place.method, place.params], ["kv.get", { key: "orcie-sdk:binding:cb_1" }]);
+  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: place.id, result: { value: JSON.stringify({ channel: "spaces", tenant: "123", group: "spaces/AAA" }) } })}\n`);
+  await new Promise((r) => setImmediate(r));
   // Before answering, the plugin asks Orcie which space the binding is in.
-  const ask = JSON.parse(lines[0]);
+  const ask = JSON.parse(lines[1]);
   assert.deepEqual([ask.method, ask.params], ["kv.get", { key: "space:cb_1" }]);
   input.write(`${JSON.stringify({ jsonrpc: "2.0", id: ask.id, result: { value: null } })}\n`);
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(JSON.parse(lines[1]), { jsonrpc: "2.0", id: 1, result: { error: { code: "bad_key" } } });
+  assert.deepEqual(JSON.parse(lines[2]), { jsonrpc: "2.0", id: 1, result: { error: { code: "bad_key" } } });
   input.end();
 });

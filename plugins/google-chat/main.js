@@ -14,7 +14,7 @@
 //   4. Files (d1794 §2-§6): a file someone uploads into the space is delivered as `files[]`, keyed by the attachment's name, and
 //      fetched only when Orcie asks with `channel.file_get` (attachments.get, then the media download into Orcie's `saveTo` slot).
 //      The agent's files arrive with `channel.reply`: each is uploaded (attachments.upload, from Orcie's `fileRef`), then one
-//      message with the text and every uploaded file goes into the thread. files.js holds the parts the SDK copy lacks.
+//      message with the text and every uploaded file goes into the thread.
 //   5. When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space.
 //
 // Tenant: the JWT's `aud`, i.e. the Cloud project number. The plugin only decodes it, after Orcie has verified the token, so two
@@ -22,7 +22,6 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { definePlugin, PluginError, findPairingCode } = require("./sdk.js");
-const files = require("./files.js");
 
 const API = "https://chat.googleapis.com/v1";
 const UPLOAD_API = "https://chat.googleapis.com/upload/v1";
@@ -107,8 +106,8 @@ function json(res) {
 }
 
 /**
- * channel.file_get: the file under `key` into Orcie's `saveRef` slot. The key must be an attachment of the binding's own space;
- * Orcie hands out only keys it was given, so anything else is refused before Google is asked.
+ * channel.file_get (the SDK's onFileGet): the file under `key` into Orcie's `saveRef` slot. The key must be an attachment of the
+ * binding's own space; Orcie hands out only keys it was given, so anything else is refused before Google is asked.
  */
 async function fileGet({ bindingRef, key, saveRef }, orcie) {
   if (typeof bindingRef !== "string" || typeof saveRef !== "string" || !isAttachmentName(key)) throw new PluginError("bad_key");
@@ -121,12 +120,14 @@ async function fileGet({ bindingRef, key, saveRef }, orcie) {
   if (metaFailed !== undefined) throw new PluginError(metaFailed, { message: `attachments.get answered ${meta.status}` });
   const rn = json(meta)?.attachmentDataRef?.resourceName;
   if (!str(rn) || rn.split("/").some((part) => part === "." || part === "..")) throw new PluginError("vendor_error", { message: "no media resource name" });
-  const media = await orcie.fetch({
-    url: `${API}/media/${encodeURIComponent(rn).replace(/%2F/g, "/")}?alt=media`, method: "GET", headers: { authorization }, saveTo: saveRef,
-  });
-  const mediaFailed = failure(media, "not_found");
-  if (mediaFailed !== undefined) throw new PluginError(mediaFailed, { message: `media download answered ${media.status}` });
-  return { ok: true };
+  try {
+    await orcie.channel.saveFile(saveRef, { url: `${API}/media/${encodeURIComponent(rn).replace(/%2F/g, "/")}?alt=media`, headers: { authorization } });
+  } catch (err) {
+    // saveFile throws fetch_failed with Google's status; the host's own refusals (save_used, too_large...) go back as they are.
+    const status = err instanceof PluginError && err.code === "fetch_failed" ? err.data.status : undefined;
+    if (typeof status !== "number") throw err;
+    throw new PluginError(failure({ status }, "not_found"), { message: `media download answered ${status}` });
+  }
 }
 
 /** One of the agent's files, uploaded into the space: Google's attachmentDataRef for messages.create. Throws PluginError. */
@@ -135,7 +136,7 @@ async function upload(group, file, authorization, orcie) {
     url: `${UPLOAD_API}/${group}/attachments:upload?uploadType=multipart`,
     method: "POST",
     headers: { authorization },
-    multipart: [{ name: "metadata", value: JSON.stringify({ filename: file.name }) }, { name: "file", fileRef: file.fileRef, filename: file.name }],
+    multipart: [{ name: "metadata", value: JSON.stringify({ filename: file.name }) }, orcie.channel.filePart("file", file)],
   });
   const failed = failure(res);
   if (failed !== undefined) throw new PluginError(failed, { message: `attachments.upload answered ${res.status}` });
@@ -188,7 +189,7 @@ const plugin = definePlugin({
       const root = message.threadReply === true ? await orcie.kv.get(rootKey(req.bindingRef, gthread)) : null;
       let res;
       try {
-        res = await files.deliver(orcie, {
+        res = await orcie.channel.deliver({
           channel: CHANNEL, tenant, group: space.name, event: message.name, message: message.name,
           ...(root !== null ? { thread: root } : {}),
           sender: { id: user.name, name: str(user.displayName) ? user.displayName : user.name }, text: e.text, mention: e.mention,
@@ -213,20 +214,22 @@ const plugin = definePlugin({
         if (!SPACE_NAME.test(msg.group)) throw new PluginError("vendor_error", { message: "not a Google Chat space" });
         const gthread = await orcie.kv.get(gthreadKey(msg.bindingRef, msg.threadRef));
         const authorization = await bearer(orcie);
-        // The agent's files go up one by one; one that fails is reported on its own and the rest still go (d1794 §4).
-        const out = files.replyFiles(msg);
+        // The agent's files go up one by one; one that fails is reported on its own and the rest still go (d1794 §4). The results
+        // go back to Orcie as onReply's `files`, one per file in msg.files order.
         const attachment = [];
-        for (const [i, file] of (out?.files ?? []).entries()) {
+        const results = [];
+        for (const file of msg.files) {
           try {
             attachment.push({ attachmentDataRef: await upload(msg.group, file, authorization, orcie) });
-            out.results[i] = { ok: true };
+            results.push({ ok: true });
           } catch (err) {
             if (!(err instanceof PluginError)) throw err;
-            out.results[i] = { error: err.code };
+            results.push({ error: err.code });
           }
         }
+        const done = { files: results };
         // Only files, and none went up: there is nothing to post. Each file's error goes back to Orcie.
-        if (out !== undefined && attachment.length === 0 && msg.text.trim() === "") return;
+        if (msg.files.length > 0 && attachment.length === 0 && msg.text.trim() === "") return done;
         // messageId makes a retried reply one message: Google answers 409 for an id it already has. Orcie's key is the post's seq,
         // which repeats across threads, so the id hashes it with the binding and thread ("client-" + 56 hex, Google's 63 maximum).
         const messageId = `client-${createHash("sha256").update(`${msg.bindingRef}\n${msg.threadRef}\n${msg.key}`).digest("hex").slice(0, 56)}`;
@@ -241,10 +244,12 @@ const plugin = definePlugin({
             ...(attachment.length > 0 ? { attachment } : {}),
           }),
         });
-        if (res.status === 409) return; // already posted
+        if (res.status === 409) return done; // already posted
         if (res.status === 429) throw new PluginError("rate_limited", { message: "Google Chat is rate limiting the app" });
         if (res.status < 200 || res.status > 299) throw new PluginError("vendor_error", { message: `Google Chat answered ${res.status}` });
+        return done;
       },
+      onFileGet: fileGet,
       async onUnbound({ bindingRef }, orcie) {
         // kv has no list call, so the root:/gthread: keys of this binding stay; they name Google ids only, nothing secret.
         await orcie.kv.delete(spaceKey(bindingRef));
@@ -253,5 +258,5 @@ const plugin = definePlugin({
   },
 });
 
-module.exports = files.withFiles(plugin, { fileGet });
-if (require.main === module) module.exports.serve();
+module.exports = plugin;
+if (require.main === module) plugin.serve();

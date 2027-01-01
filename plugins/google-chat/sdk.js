@@ -1,5 +1,5 @@
 // A copy of the Orcie plugin SDK runtime (@orcie/plugin-sdk definePlugin, PluginError, findPairingCode), bundled so the package
-// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (main 9a083979b) with:
+// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (main f76dc563d) with:
 //   esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=node20 --format=cjs --outfile=sdk.js
 // No hand edits. Replace the file with `require("@orcie/plugin-sdk")` once the SDK is published (plugin-host.md §10.1). [automapal-orcie-frontend]
 "use strict";
@@ -27,6 +27,7 @@ __export(runtime_exports, {
   PluginError: () => PluginError,
   bindingKey: () => bindingKey,
   definePlugin: () => definePlugin,
+  deliverShapeError: () => deliverShapeError,
   findPairingCode: () => findPairingCode,
   originKey: () => originKey
 });
@@ -403,6 +404,40 @@ var PLUGIN_CHAT_CHANNEL_LIMITS = {
   jwksStaleMs: 24 * 60 * 60 * 1e3,
   jwksTimeoutMs: 1e4
 };
+var MB = 1024 * 1024;
+var PLUGIN_CHANNEL_FILE_LIMITS = {
+  /** §2 `files.maxBytes`: 1 KB to the file store's cap. */
+  maxBytesMin: 1024,
+  maxBytes: FILE_LIMITS.maxBytes,
+  /** §4.2 step 3: the binding's own cap until the owner changes it. */
+  bindingBytesDefault: 10 * MB,
+  /** §3.1 `files[]` per delivery or reply, and a `key`'s length. */
+  filesPerMessage: FILE_LIMITS.attachmentsPerMessage,
+  keyChars: 512,
+  /** §4.2 step 2: inbound budget per binding. */
+  inFilesPerDay: 50,
+  inBytesPerDay: 200 * MB,
+  storedBytes: 1024 * MB,
+  /** §3.2: a saveRef lives 2 min; one transfer gets 60 s; nothing saved in 2 min is `stalled`, retried once after 30 s. */
+  saveRefTtlMs: 2 * 60 * 1e3,
+  transferTimeoutMs: 6e4,
+  stalledMs: 2 * 60 * 1e3,
+  retryAfterMs: 3e4,
+  /** §3.2: downloads at once per install and pending per binding; over that, `busy`. */
+  downloadsPerInstall: 4,
+  pendingPerBinding: 20,
+  /** §4.3: a held file is kept 7 days, then `expired`; a scanner that doesn't answer in 60 s leaves it held. */
+  heldMs: 7 * 24 * 60 * 60 * 1e3,
+  scanWaitMs: 6e4,
+  /** §5: a `text/plain` file up to 32 KB is quoted in the turn; the turn waits up to 60 s for `scanning` files. */
+  textQuoteBytes: 32 * 1024,
+  turnWaitMs: 6e4,
+  /** §6 step 6: outbound rate per binding; over it, `limited`. */
+  outFilesPerHour: 20,
+  outBytesPerDay: 200 * MB,
+  /** §7: a revoke cuts a running transfer within 5 s. */
+  revokeCutMs: 5e3
+};
 var PLUGIN_OAUTH_LIMITS = {
   perMinute: 30,
   marginMs: 6e4,
@@ -501,6 +536,21 @@ function checkInput(schema, value, at = "input") {
 }
 
 // packages/plugin-sdk/src/runtime.ts
+function deliverShapeError(text, files) {
+  if (typeof text !== "string") return "too_long";
+  if (files !== void 0 && !Array.isArray(files)) return "bad_file";
+  const fs = files ?? [];
+  if (fs.length > PLUGIN_CHANNEL_FILE_LIMITS.filesPerMessage) return "too_many_files";
+  if (!fs.every(isDeliverFileShape)) return "bad_file";
+  if (text.trim() === "" && fs.length === 0) return "empty";
+  if ([...text].length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) return "too_long";
+  return void 0;
+}
+var isDeliverFileShape = (f) => {
+  if (typeof f !== "object" || f === null || Array.isArray(f)) return false;
+  const o = f;
+  return typeof o.key === "string" && o.key.length >= 1 && o.key.length <= PLUGIN_CHANNEL_FILE_LIMITS.keyChars && typeof o.name === "string" && (o.size === void 0 || Number.isSafeInteger(o.size) && o.size >= 0) && (o.contentType === void 0 || typeof o.contentType === "string");
+};
 var PluginError = class extends Error {
   code;
   /** The JSON-RPC error's `data`: `{code}` plus anything the refusal carries, such as `rate_limited`'s `retryAfterMs`. */
@@ -546,9 +596,12 @@ function checkDefinition(def) {
     if (typeof c?.onReply !== "function") refuse(`channel ${id}: onReply must be a function`);
     if (c.onPair !== void 0 && typeof c.onPair !== "function") refuse(`channel ${id}: onPair must be a function`);
     if (c.onUnbound !== void 0 && typeof c.onUnbound !== "function") refuse(`channel ${id}: onUnbound must be a function`);
+    if (c.onReplyFile !== void 0 && typeof c.onReplyFile !== "function") refuse(`channel ${id}: onReplyFile must be a function`);
+    if (c.onFileGet !== void 0 && typeof c.onFileGet !== "function") refuse(`channel ${id}: onFileGet must be a function`);
   }
 }
 var isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var fileResult = (r) => isRecord(r) && r.ok === true ? { ok: true } : isRecord(r) && typeof r.error === "string" && PLUGIN_TOOL_ERROR_CODE.test(r.error) ? { error: r.error } : { error: "upload_failed" };
 var asText = (r) => typeof r === "string" ? r : isRecord(r) && typeof r.text === "string" ? r.text : void 0;
 function definePlugin(def) {
   checkDefinition(def);
@@ -571,7 +624,7 @@ function definePlugin(def) {
       get grants() {
         return session?.grants ?? { ports: {}, net: [], secrets: [], people: [] };
       },
-      fetch: (req) => call("fetch", req),
+      fetch: ((req) => call("fetch", req)),
       kv: {
         get: async (key) => (await call("kv.get", { key })).value,
         put: async (key, value) => {
@@ -602,10 +655,21 @@ function definePlugin(def) {
           return res;
         },
         async deliver(p) {
-          if (typeof p.text !== "string" || p.text.length > PLUGIN_CHAT_CHANNEL_LIMITS.deliverTextChars) throw new PluginError("too_long");
-          if (p.text.trim() === "") throw new PluginError("empty");
+          const bad = deliverShapeError(p.text, p.files);
+          if (bad !== void 0) throw new PluginError(bad);
           return call("channel.deliver", p);
-        }
+        },
+        async saveFile(saveRef, { url, method = "GET", headers }) {
+          const r = await call("fetch", { url, method, ...headers !== void 0 ? { headers } : {}, saveTo: saveRef });
+          if (r.status < 200 || r.status > 299) throw new PluginError("fetch_failed", { status: r.status });
+          return r;
+        },
+        async uploadFile(fileRef, { url, method = "PUT", headers }) {
+          const r = await call("fetch", { url, method, ...headers !== void 0 ? { headers } : {}, bodyFile: fileRef });
+          if (r.status < 200 || r.status > 299) throw new PluginError("fetch_failed", { status: r.status });
+          return r;
+        },
+        filePart: (name, file) => ({ name, fileRef: file.fileRef, filename: file.name })
       },
       hook: {
         verify: (p) => call("hook.verify", p),
@@ -654,16 +718,60 @@ function definePlugin(def) {
         replyTo: p.replyTo,
         threadRef: p.threadRef,
         text: String(p.text).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars),
-        key: p.key
+        key: p.key,
+        files: Array.isArray(p.files) ? p.files : []
+      };
+      let given;
+      try {
+        given = await entry.onReply(msg, orcie);
+      } catch (e) {
+        return { error: { code: await codeOf(e, `channel ${b.channel} reply failed`, "error") } };
+      }
+      if (msg.files.length === 0) return { ok: true };
+      const own = isRecord(given) && Array.isArray(given.files) ? given.files : void 0;
+      const files = [];
+      for (const [i, f] of msg.files.entries()) {
+        if (own !== void 0) {
+          files.push(fileResult(own[i]));
+          continue;
+        }
+        if (entry.onReplyFile === void 0) {
+          files.push({ error: "files_off" });
+          continue;
+        }
+        try {
+          await entry.onReplyFile(f, msg, orcie);
+          files.push({ ok: true });
+        } catch (e) {
+          files.push({ error: await codeOf(e, `channel ${b.channel} reply file failed`, "upload_failed") });
+        }
+      }
+      return { ok: true, files };
+    }
+    async function codeOf(e, what, fallback) {
+      if (e instanceof PluginError && PLUGIN_TOOL_ERROR_CODE.test(e.code)) return e.code;
+      await orcie.log("error", `${what}: ${e instanceof Error ? e.message : String(e)}`).catch(() => {
+      });
+      return fallback;
+    }
+    async function fileGet(p) {
+      const b = await bindingOf(p.bindingRef);
+      const entry = channelDef(b.channel);
+      if (entry === void 0 || b.channel === void 0) return { error: { code: "unknown_binding" } };
+      if (entry.onFileGet === void 0) return { error: { code: "files_off" } };
+      const req = {
+        bindingRef: p.bindingRef,
+        channel: b.channel,
+        ...b.tenant !== void 0 ? { tenant: b.tenant } : {},
+        ...b.groupLabel !== void 0 ? { groupLabel: b.groupLabel } : {},
+        key: String(p.key),
+        saveRef: String(p.saveRef)
       };
       try {
-        await entry.onReply(msg, orcie);
+        await entry.onFileGet(req, orcie);
         return { ok: true };
       } catch (e) {
-        if (e instanceof PluginError && PLUGIN_TOOL_ERROR_CODE.test(e.code)) return { error: { code: e.code } };
-        await orcie.log("error", `channel ${b.channel} reply failed: ${e instanceof Error ? e.message : String(e)}`).catch(() => {
-        });
-        return { error: { code: "error" } };
+        return { error: { code: await codeOf(e, `channel ${b.channel} file_get failed`, "fetch_failed") } };
       }
     }
     async function reply(thread, text) {
@@ -749,6 +857,7 @@ function definePlugin(def) {
       },
       "tool.call": toolCall,
       "channel.reply": channelReply,
+      "channel.file_get": fileGet,
       async "channel.unbound"({ bindingRef }) {
         const b = await bindingOf(bindingRef);
         await channelDef(b.channel)?.onUnbound?.({ bindingRef, ...b.channel !== void 0 ? { channel: b.channel } : {} }, orcie);
@@ -823,6 +932,7 @@ function definePlugin(def) {
   PluginError,
   bindingKey,
   definePlugin,
+  deliverShapeError,
   findPairingCode,
   originKey
 });
