@@ -20,7 +20,8 @@
         "secrets": [
           { "name": "CHAT_AUD", "label": "Google Cloud project number", "audience": true },
           { "name": "CHAT_KEY", "label": "Chat app service account key", "key": "rs256" }
-        ]
+        ],
+        "files": { "in": true, "out": true, "maxBytes": 26214400 }
       }
     ]
   },
