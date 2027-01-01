@@ -24,10 +24,10 @@ Google 在每次调用里用 `Authorization: Bearer ...` 中的 JWT 签名。插
 
 ## 文件
 
-- **传入。** 有人随消息上传的文件会以 `channel.deliver` 上的 `files[]` 交给 Orcie：键是附件的名称（`spaces/S/messages/M/attachments/A`），另附 Google 给出的文件名和内容类型。此时还不下载。智能体打开文件时，Orcie 发来 `channel.file_get`。插件先调用 `attachments.get` 取得媒体资源名，再用带 `saveTo` 的 `fetch` 下载媒体（`/v1/media/...?alt=media`），字节直接进入 Orcie 的槽位，不经过插件。来自其他聊天室的键在询问 Google 之前就会被拒绝（`bad_key`）。只有文件的消息以空文本投递。
+- **传入。** 有人随消息上传的文件会以 `channel.deliver` 上的 `files[]` 交给 Orcie：键是附件的名称（`spaces/S/messages/M/attachments/A`），另附 Google 给出的文件名和内容类型。此时还不下载。智能体打开文件时，Orcie 发来 `channel.file_get`。插件先调用 `attachments.get` 取得媒体资源名，再用 `orcie.channel.saveFile`（带 `saveTo` 的 `fetch`）下载媒体（`/v1/media/...?alt=media`），字节直接进入 Orcie 的槽位，不经过插件。来自其他聊天室的键在询问 Google 之前就会被拒绝（`bad_key`）。只有文件的消息以空文本投递。
 - **传出。** 智能体的文件随 `channel.reply` 以 Orcie 的 `fileRef` 到达。每个文件分别上传（`attachments.upload`，一次指明 `fileRef` 的 multipart `fetch`），然后把文本和所有上传成功的文件作为一条消息发到话题里。回复的结果里每个文件对应一项：`{ok: true}` 或 `{error: code}`，所以一个文件失败不会拖累其他文件。如果没有文件上传成功且没有文本，就什么都不发。
 - **错误。** 404 为 `not_found`，429 为 `rate_limited`，其他非成功响应为 `vendor_error`。Orcie 自己的拒绝（`too_large`、`save_used`、`revoked`）原样传回。
-- **files.js** 包含随附的 `sdk.js` 尚不支持的文件部分：deliver 上的 `files[]`（包括空文本）、`channel.file_get`，以及每个文件的回复结果。等 SDK 的文件辅助函数发布后，删除 `files.js`，由 `main.js` 直接调用它们。
+- **SDK。** `main.js` 使用随附 SDK 的文件辅助函数：带 `files[]` 的 `orcie.channel.deliver`、配合 `orcie.channel.saveFile` 的 `onFileGet`、上传用的 `orcie.channel.filePart`，以及按文件逐一返回结果的 `onReply`。
 
 尚未对照真实的 Google Chat API 验证（测试使用假的 Google）：
 
