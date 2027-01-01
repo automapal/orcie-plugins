@@ -25,7 +25,8 @@ const event = (message) => JSON.stringify({
   type: "MESSAGE",
   space: { name: "spaces/AAA", spaceType: "SPACE", displayName: "Acme support" },
   user: { name: "users/111", displayName: "Ana", type: "HUMAN" },
-  message: { thread: { name: "spaces/AAA/threads/t1" }, ...message },
+  // "@Orcie" at the start, as Google marks the app's mention.
+  message: { thread: { name: "spaces/AAA/threads/t1" }, annotations: [{ type: "USER_MENTION", startIndex: 0, length: 6, userMention: { user: { name: "users/app", type: "BOT" }, type: "MENTION" } }], ...message },
 });
 const hook = (id, body) => send({ id, method: "hook.request", params: {
   path: "events", bindingRef, requestId: `rq_${id}`, headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body,

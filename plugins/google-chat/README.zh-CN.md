@@ -7,7 +7,7 @@ Orcie 的 Google Chat 渠道。所有者把一个 Chat 聊天室绑定到智能�
 ## 流程
 
 1. **配对。** 所有者在 Orcie 中开始一个绑定，得到配对码（`orcie-XXXXXXXX`）和该绑定的钩子 URL。在 Chat 应用的设置里把这个 URL 设为 HTTP 端点，然后把应用加入聊天室，并在那里发送 `@应用 orcie-XXXXXXXX`。Google 调用钩子，插件带着配对码和聊天室调用 `channel.pair`。
-2. **消息。** 此后 Google 从该聊天室发给应用的每条消息都经由同一个钩子到达。插件用 `channel.deliver` 把它交给 Orcie：去掉提及后的文本（`argumentText`）、发送者，以及它所属的 Google 话题。在 Google 话题里的回复会进入该话题对应的 Orcie 线程；新的顶层消息则开始新线程。
+2. **消息。** 此后 Google 从该聊天室发给应用的每条消息都经由同一个钩子到达。插件用 `channel.deliver` 把它交给 Orcie：只去掉开头对本应用的 `@App` 提及、其余保持原样的文本（所以 `@App @Ann hi` 送达时是 `@Ann hi`，由 Orcie 决定谁来回答）、发送者，以及它所属的 Google 话题。在 Google 话题里的回复会进入该话题对应的 Orcie 线程；新的顶层消息则开始新线程。
 3. **回复。** 智能体的回答以 `channel.reply` 到达。插件向 Orcie 要一个 Chat API 令牌（`oauth.token`），把文本发到同一个 Google 话题里。它用绑定、线程和 Orcie 的 `key` 生成 `messageId` 一并发送，所以重试的回复只发一次（对已有的 id，Google 返回 409）。
 4. **文件。** 见下文[文件](#文件)。
 5. **撤销。** 所有者撤销绑定时，会收到 `channel.unbound`，插件随即忘掉该聊天室。该绑定的钩子 URL 不再响应。

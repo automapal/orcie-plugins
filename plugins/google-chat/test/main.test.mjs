@@ -113,7 +113,11 @@ async function paired(t, { project = PROJECT, space = {} } = {}) {
   return b;
 }
 
-const mentioned = { annotations: [{ type: "USER_MENTION", userMention: { user: { name: "users/app", type: "BOT" } } }] };
+/** An annotation as Google sends it for a mention of `name` at `startIndex`, `length` characters long. */
+const mentionAt = (startIndex, length, type = "BOT", name = "users/app") =>
+  ({ type: "USER_MENTION", startIndex, length, userMention: { user: { name, type }, type: "MENTION" } });
+// "@Orcie" at the start of the text.
+const mentioned = { annotations: [mentionAt(0, 6)] };
 
 test("the manifest passes the install check", () => {
   const r = validateManifest(manifest);
@@ -151,7 +155,7 @@ test("a wrong pairing code is refused and logged, and Google gets a 200", async 
   assert.deepEqual(t.h.logs.map((l) => l.text), ["pairing refused: bad_code"]);
 });
 
-test("a message in the space is delivered: argumentText, the sender, and whether the app was mentioned", async () => {
+test("a message in the space is delivered: the text without the app mention, the sender, and whether the app was mentioned", async () => {
   const t = await started();
   const b = await paired(t);
   assert.deepEqual(await t.send(b, t.google.event({ message: { text: "@Orcie where is order 42?", argumentText: " where is order 42?", ...mentioned } })), { status: 200, body: "{}" });
@@ -160,6 +164,27 @@ test("a message in the space is delivered: argumentText, the sender, and whether
     [PROJECT, "spaces/AAA", "spaces/AAA/messages/m1", { id: "users/111", name: "Ana" }, "where is order 42?", true],
     [PROJECT, "spaces/AAA", "spaces/AAA/messages/m2", { id: "users/111", name: "Ana" }, "and 43", false],
   ]);
+});
+
+test("only the app's own leading mention is taken off; the rest of the text goes to Orcie as typed (d1662 §15.3)", async () => {
+  const t = await started();
+  const b = await paired(t);
+  const cases = [
+    // [text, annotations, delivered text]
+    ["@Orcie @Ann hi", [mentionAt(0, 6), mentionAt(7, 4, "HUMAN", "users/222")], "@Ann hi"],
+    ["@Orcie Ann, hi", [mentionAt(0, 6)], "Ann, hi"],
+    ["  @Orcie   Hello, there  ", [mentionAt(2, 6)], "Hello, there  "],
+    ["@Orcie @Ann @Bo hi", [mentionAt(0, 6), mentionAt(7, 4, "HUMAN", "users/222"), mentionAt(12, 3, "HUMAN", "users/333")], "@Ann @Bo hi"],
+    ["Ann, hi", [], "Ann, hi"],
+    ["@Ann hi", [mentionAt(0, 4, "HUMAN", "users/222")], "@Ann hi"],
+    ["ask @Orcie later", [mentionAt(4, 6)], "ask @Orcie later"],
+  ];
+  let n = 10;
+  for (const [text, annotations] of cases) {
+    n += 1;
+    await t.send(b, t.google.event({ message: { name: `spaces/AAA/messages/m${n}`, text, annotations, thread: { name: `spaces/AAA/threads/t${n}` } } }));
+  }
+  assert.deepEqual(t.h.deliveries.map((d) => d.text), cases.map((c) => c[2]));
 });
 
 test("a reply in a Google thread joins that thread's Orcie thread; a new message starts a new one", async () => {
