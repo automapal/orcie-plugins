@@ -3,8 +3,9 @@
 // into Orcie's `saveTo` slot), and the agent's files go out with `channel.reply files[]` (one upload each, then one message in the
 // thread). Run: npm test
 //
-// The harness plays Orcie's side, as in main.test.mjs. It has no file store: `saveTo`, `multipart` and `fileRef` reach the fake
-// Google below as they would leave Orcie, and what core does with the bytes (quarantine, type and size checks) is tested in Orcie.
+// The harness plays Orcie's side, as in main.test.mjs, with its #1794 file store: `h.fileGet` mints a one-use `saveRef` slot and
+// `h.reply({files})` mints `fileRef`s good for that reply only (`h.saved`, `h.uploads` show what the host took and sent). The
+// fetch still reaches the fake Google below; what core does with the bytes (quarantine, type checks) is tested in Orcie.
 // [automapal-orcie-frontend]
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -133,8 +134,10 @@ async function threadOf(t) {
   return t.h.deliveries.at(-1).thread;
 }
 
-const fileRef = (n) => `fr_${n}`;
-const outFile = (n, name, contentType = "application/pdf") => ({ fileRef: fileRef(n), name, size: 2048, contentType });
+/** A file the agent sends; the harness keeps the bytes and hands the plugin only a fresh `fileRef`. */
+const outFile = (name, contentType = "application/pdf") => ({ name, contentType, body: `bytes of ${name}` });
+/** `h.fileGet` without the minted `saveRef`, for comparing answers. */
+const fileGet = async (t, key, bindingRef = t.b.bindingRef) => { const { saveRef, ...r } = await t.h.fileGet(bindingRef, key); return r; };
 
 test("the manifest offers files both ways, up to Google Chat's 25 MB, and still talks only to the Chat API", () => {
   assert.deepEqual(manifest.ports.channels[0].files, { in: true, out: true, maxBytes: 26214400 });
@@ -198,8 +201,10 @@ test("channel.file_get reads the attachment, then downloads its media into Orcie
   const t = await started();
   await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
   const key = t.delivered[0].files[0].key;
-  assert.deepEqual(await t.h.call("channel.file_get", { bindingRef: t.b.bindingRef, key, saveRef: "sv_1" }), { ok: true });
-  assert.deepEqual(t.google.downloads, [{ resourceName: "media-a1", alt: "media", saveTo: "sv_1", body: undefined }]);
+  const { saveRef, ...res } = await t.h.fileGet(t.b.bindingRef, key);
+  assert.deepEqual(res, { ok: true });
+  assert.deepEqual(t.google.downloads, [{ resourceName: "media-a1", alt: "media", saveTo: saveRef, body: undefined }]);
+  assert.deepEqual(t.h.saved.map((x) => [x.key, x.saveRef, x.status, x.contentType]), [[key, saveRef, 200, "image/png"]]);
   const [meta, media] = t.h.fetches;
   assert.deepEqual([meta.method, meta.url, meta.saveTo], ["GET", "https://chat.googleapis.com/v1/spaces/AAA/messages/m1/attachments/a1", undefined]);
   assert.deepEqual([media.method, media.url], ["GET", "https://chat.googleapis.com/v1/media/media-a1?alt=media"]);
@@ -210,14 +215,14 @@ test("channel.file_get reads the attachment, then downloads its media into Orcie
 test("a media resource name with slashes and odd characters keeps its slashes and is escaped otherwise", async () => {
   const t = await started();
   await t.send(t.google.event({ message: { attachment: [{ ...uploaded("a1", "p.png", "image/png"), attachmentDataRef: { resourceName: "ab/cd+e=f" } }] } }));
-  assert.deepEqual(await t.h.call("channel.file_get", { bindingRef: t.b.bindingRef, key: t.delivered[0].files[0].key, saveRef: "sv_1" }), { ok: true });
+  assert.deepEqual(await fileGet(t, t.delivered[0].files[0].key), { ok: true });
   assert.equal(t.h.fetches.at(-1).url, "https://chat.googleapis.com/v1/media/ab/cd%2Be%3Df?alt=media");
 });
 
 test("channel.file_get errors come back as codes: Google's 404, 429 and 500, Orcie's own refusals, and a key from another space", async () => {
   const t = await started();
   await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
-  const get = (key = "spaces/AAA/messages/m1/attachments/a1", saveRef = "sv_1") => t.h.call("channel.file_get", { bindingRef: t.b.bindingRef, key, saveRef });
+  const get = (key = "spaces/AAA/messages/m1/attachments/a1") => fileGet(t, key);
   assert.deepEqual(await get("spaces/AAA/messages/m1/attachments/gone"), { error: { code: "not_found" } });
   for (const [status, code] of [[404, "not_found"], [429, "rate_limited"], [500, "vendor_error"]]) {
     t.google.answers.media = status;
@@ -232,27 +237,38 @@ test("channel.file_get errors come back as codes: Google's 404, 429 and 500, Orc
 });
 
 test("Orcie refusing the saveTo (used, too large, revoked) is passed back as its code", async () => {
+  let big = false;
   let refuse = null;
-  const t = await started({ fetch: (req) => { if (req.saveTo !== undefined && refuse !== null) throw new PluginError(refuse); return undefined; } });
+  const t = await started({ fetch: (req) => {
+    if (req.saveTo === undefined) return undefined;
+    if (refuse !== null) throw new PluginError(refuse);
+    return big ? { status: 200, headers: { "content-type": "image/png" }, body: "x".repeat(26214401) } : undefined;
+  } });
   await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
-  for (const code of ["save_used", "too_large", "revoked"]) {
-    refuse = code;
-    assert.deepEqual(await t.h.call("channel.file_get", { bindingRef: t.b.bindingRef, key: "spaces/AAA/messages/m1/attachments/a1", saveRef: "sv_1" }), { error: { code } });
-  }
+  const key = "spaces/AAA/messages/m1/attachments/a1";
+  // The harness's own refusals: a saveRef used twice, and a file over the entry's 25 MB.
+  const { saveRef } = await t.h.fileGet(t.b.bindingRef, key);
+  assert.deepEqual(await t.h.call("channel.file_get", { bindingRef: t.b.bindingRef, key, saveRef }), { error: { code: "save_used" } });
+  big = true;
+  assert.deepEqual(await fileGet(t, key), { error: { code: "too_large" } });
+  big = false;
+  // Any other refusal on the slot (here Orcie revoking it mid-download) comes back as its code too.
+  refuse = "revoked";
+  assert.deepEqual(await fileGet(t, key), { error: { code: "revoked" } });
 });
 
 test("a reply with files uploads each one, then posts one message with all of them in the thread", async () => {
   const t = await started();
   const threadRef = await threadOf(t);
-  const res = await t.h.call("channel.reply", {
-    bindingRef: t.b.bindingRef, group: "spaces/AAA", replyTo: "spaces/AAA/messages/m1", threadRef, text: "Here you go.", key: "5",
-    files: [outFile(1, "prices.pdf"), outFile(2, "chart.png", "image/png")],
-  });
+  const res = await t.h.reply(t.b.bindingRef, { text: "Here you go.", thread: threadRef, files: [outFile("prices.pdf"), outFile("chart.png", "image/png")] });
   assert.deepEqual(res, { ok: true, files: [{ ok: true }, { ok: true }] });
+  const refs = t.h.toPlugin.findLast((m) => m.method === "channel.reply").params.files.map((f) => f.fileRef);
   assert.deepEqual(t.google.uploads, [
-    { space: "spaces/AAA", uploadType: "multipart", metadata: { filename: "prices.pdf" }, fileRef: "fr_1", filename: "prices.pdf", body: undefined, bodyFile: undefined },
-    { space: "spaces/AAA", uploadType: "multipart", metadata: { filename: "chart.png" }, fileRef: "fr_2", filename: "chart.png", body: undefined, bodyFile: undefined },
+    { space: "spaces/AAA", uploadType: "multipart", metadata: { filename: "prices.pdf" }, fileRef: refs[0], filename: "prices.pdf", body: undefined, bodyFile: undefined },
+    { space: "spaces/AAA", uploadType: "multipart", metadata: { filename: "chart.png" }, fileRef: refs[1], filename: "chart.png", body: undefined, bodyFile: undefined },
   ]);
+  // The bytes the host put in for each ref.
+  assert.deepEqual(t.h.uploads.map((u) => u.parts.filter((x) => "file" in x).map((x) => x.file.body)), [["bytes of prices.pdf"], ["bytes of chart.png"]]);
   assert.deepEqual(t.google.sent, [{
     space: "spaces/AAA", text: "Here you go.", thread: { name: "spaces/AAA/threads/t1" },
     attachment: [{ attachmentDataRef: { resourceName: "up-1", attachmentUploadToken: "tok-1" } }, { attachmentDataRef: { resourceName: "up-2", attachmentUploadToken: "tok-2" } }],
@@ -266,9 +282,9 @@ test("a file that fails to upload is reported on its own; the text and the other
   const threadRef = await threadOf(t);
   t.google.answers.upload.set("a.pdf", 500).set("b.pdf", 429);
   refuse = "too_large";
-  const res = await t.h.call("channel.reply", {
-    bindingRef: t.b.bindingRef, group: "spaces/AAA", replyTo: "spaces/AAA/messages/m1", threadRef, text: "Some of them.", key: "6",
-    files: [outFile(1, "a.pdf"), outFile(2, "ok.pdf"), outFile(3, "b.pdf"), outFile(4, "big.zip", "application/zip")],
+  const res = await t.h.reply(t.b.bindingRef, {
+    text: "Some of them.", thread: threadRef,
+    files: [outFile("a.pdf"), outFile("ok.pdf"), outFile("b.pdf"), outFile("big.zip", "application/zip")],
   });
   assert.deepEqual(res, { ok: true, files: [{ error: "vendor_error" }, { ok: true }, { error: "rate_limited" }, { error: "too_large" }] });
   assert.deepEqual(t.google.sent.map((s) => [s.text, s.attachment.length]), [["Some of them.", 1]]);
@@ -277,26 +293,27 @@ test("a file that fails to upload is reported on its own; the text and the other
 test("a reply with only files posts them without text; if none uploads, nothing is posted", async () => {
   const t = await started();
   const threadRef = await threadOf(t);
-  const reply = (key, files) => t.h.call("channel.reply", { bindingRef: t.b.bindingRef, group: "spaces/AAA", replyTo: "spaces/AAA/messages/m1", threadRef, text: "", key, files });
-  assert.deepEqual(await reply("7", [outFile(1, "a.pdf")]), { ok: true, files: [{ ok: true }] });
+  const reply = (files) => t.h.reply(t.b.bindingRef, { text: "", thread: threadRef, files });
+  assert.deepEqual(await reply([outFile("a.pdf")]), { ok: true, files: [{ ok: true }] });
   assert.deepEqual(t.google.sent.map((s) => Object.keys(s).sort()), [["attachment", "space", "thread"]]);
   t.google.answers.upload.set("b.pdf", 500);
-  assert.deepEqual(await reply("8", [outFile(2, "b.pdf")]), { ok: true, files: [{ error: "vendor_error" }] });
+  assert.deepEqual(await reply([outFile("b.pdf")]), { ok: true, files: [{ error: "vendor_error" }] });
   assert.equal(t.google.sent.length, 1);
 });
 
 test("if the message can't be posted the whole reply fails, and Orcie's retry with the same key posts it once", async () => {
   const t = await started();
   const threadRef = await threadOf(t);
-  const again = { bindingRef: t.b.bindingRef, group: "spaces/AAA", replyTo: "spaces/AAA/messages/m1", threadRef, text: "Retry me.", key: "9", files: [outFile(1, "a.pdf")] };
   t.google.answers.message = 500;
-  assert.deepEqual(await t.h.call("channel.reply", again), { error: { code: "vendor_error" } });
+  assert.deepEqual(await t.h.reply(t.b.bindingRef, { text: "Retry me.", thread: threadRef, files: [outFile("a.pdf")] }), { error: { code: "vendor_error" } });
+  assert.equal(t.google.uploads.length, 1, "the file was uploaded before the post failed");
+  // Orcie's retry reuses the key. The harness mints fileRefs per reply, so it can't resend that key with files; the resend here
+  // is the same key with the text, which is what the plugin keys the post on (Google's messageId).
+  const { files, ...again } = t.h.toPlugin.findLast((m) => m.method === "channel.reply").params;
   t.google.answers.message = 200;
-  assert.deepEqual(await t.h.call("channel.reply", again), { ok: true, files: [{ ok: true }] });
-  assert.deepEqual(await t.h.call("channel.reply", again), { ok: true, files: [{ ok: true }] });
+  assert.deepEqual(await t.h.call("channel.reply", again), { ok: true });
+  assert.deepEqual(await t.h.call("channel.reply", again), { ok: true });
   assert.equal(t.google.sent.length, 1);
-  // Each try uploads again: Google keeps no upload key, and an attachment that is never posted is Google's to clean up.
-  assert.equal(t.google.uploads.length, 3);
 });
 
 test("a reply without files answers as before, with no files[]", async () => {
