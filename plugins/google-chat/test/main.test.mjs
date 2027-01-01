@@ -178,6 +178,7 @@ test("only the app's own leading mention is taken off; the rest of the text goes
     ["Ann, hi", [], "Ann, hi"],
     ["@Ann hi", [mentionAt(0, 4, "HUMAN", "users/222")], "@Ann hi"],
     ["ask @Orcie later", [mentionAt(4, 6)], "ask @Orcie later"],
+    ["@Ann @Orcie hi", [mentionAt(0, 4, "HUMAN", "users/222"), mentionAt(5, 6)], "@Ann @Orcie hi"],
   ];
   let n = 10;
   for (const [text, annotations] of cases) {
