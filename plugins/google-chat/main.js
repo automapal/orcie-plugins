@@ -73,10 +73,23 @@ function readEvent(body) {
   if (m === null || typeof m !== "object" || !id(m.name) || !id(m.thread?.name)) return null;
   const user = e.user ?? m.sender;
   if (!id(user?.name) || user.type === "BOT") return null;
-  // argumentText is the text without the "@App" mention; text is the whole message.
-  const text = typeof m.argumentText === "string" && m.argumentText.trim() !== "" ? m.argumentText.trim() : typeof m.text === "string" ? m.text : "";
-  const mention = (m.annotations ?? []).some((a) => a?.type === "USER_MENTION" && a.userMention?.user?.type === "BOT");
-  return { space: s, message: m, user, text, mention, files: filesOf(m) };
+  const annotations = Array.isArray(m.annotations) ? m.annotations : [];
+  const mention = annotations.some((a) => a?.type === "USER_MENTION" && a.userMention?.user?.type === "BOT");
+  return { space: s, message: m, user, text: textOf(m, annotations), mention, files: filesOf(m) };
+}
+
+/**
+ * The text for Orcie (d1662 §15.3): the whole message with only the app's own mention taken off, i.e. the "@App" that starts it,
+ * and the spaces after it. The rest goes as typed, so `@App @Ann hi` arrives as `@Ann hi` and `Ann, hi` as `Ann, hi`, and core
+ * picks who wakes. Other people's and apps' mentions stay as their display text. argumentText is not used, as Google strips
+ * every app's mention from it, not only this app's.
+ */
+function textOf(m, annotations) {
+  const text = typeof m.text === "string" ? m.text : "";
+  const lead = text.length - text.trimStart().length;
+  const own = annotations.find((a) => a?.type === "USER_MENTION" && a.userMention?.user?.type === "BOT" && a.startIndex === lead);
+  if (own === undefined || !Number.isInteger(own.length) || own.length < 1 || text[lead] !== "@") return text;
+  return text.slice(lead + own.length).trimStart();
 }
 
 /** The files people uploaded into a message, as Orcie's files[]. Drive files have no media to download and are left out. */
