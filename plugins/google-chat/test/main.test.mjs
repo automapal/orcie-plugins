@@ -81,7 +81,7 @@ function fakeGoogle(jwks) {
   };
 }
 
-async function started() {
+async function started({ slots } = {}) {
   let now = T0;
   const clock = () => now;
   let google;
@@ -89,7 +89,8 @@ async function started() {
   const h = pluginHarness(plugin, {
     pluginId: "google-chat", grants: { ports: manifest.ports, net: manifest.net }, now: clock,
     fetch: (req) => google.fetch(req, now),
-    oauth: () => (refusal !== null ? { error: { code: refusal } } : google.issue(now)),
+    // `slots`: the key slots filled for the install and binding; core answers no_secret for an empty one (plugin-oauth.ts).
+    oauth: (p) => (refusal !== null ? { error: { code: refusal } } : slots !== undefined && !slots.includes(p.slot) ? { error: { code: "no_secret" } } : google.issue(now)),
   });
   google = fakeGoogle(h.jwks);
   await h.start();
@@ -365,4 +366,76 @@ test("revoking the binding unbinds the space; a later reply is dropped and Googl
   assert.equal(t.h.kv.has(`space:${b.bindingRef}`), false);
   assert.deepEqual(await t.h.reply(b.bindingRef, { text: "late" }), { dropped: "revoked" });
   assert.deepEqual(await t.send(b, t.google.event({ message: { name: "spaces/AAA/messages/m9" } })), { status: 404 });
+});
+
+// d2038 §6 (Q161) [automapal-orcie-be]: the install form's settings, the channel's cloud, and the reply's transport seam.
+const { cloudTransport } = plugin;
+
+test("the install form asks for the mode, and the project number and key only in own mode (d2038 §6.2)", () => {
+  assert.equal(entry.cloud, "google");
+  assert.deepEqual(manifest.secrets.map((s) => [s.name, s.key ?? null]), [["BOT_KEY", "rs256"]]);
+  const [mode, audience, key] = manifest.settings;
+  assert.deepEqual([mode.id, mode.type, mode.options.map((o) => [o.value, o.needs ?? null, typeof o.notice === "string"])], ["mode", "choice", [["cloud", "cloud", true], ["own", null, false]]]);
+  assert.deepEqual([audience.type, audience.when, key.type, key.slot, key.when], ["audience", { mode: "own" }, "secret", "BOT_KEY", { mode: "own" }]);
+  // The cloud option is only good with a channel the cloud serves; without it the install check refuses the manifest.
+  const noCloud = structuredClone(manifest);
+  delete noCloud.ports.channels[0].cloud;
+  assert.equal(validateManifest(noCloud).ok, false);
+});
+
+test("own mode is the §14 path as before: a reply with mode own, or none, posts with the binding's CHAT_KEY", async () => {
+  const t = await started();
+  const b = await paired(t);
+  await t.send(b, t.google.event());
+  const threadRef = t.h.deliveries[0].thread;
+  for (const [key, mode] of [["1", undefined], ["2", "own"]]) {
+    const r = { bindingRef: b.bindingRef, group: b.group, threadRef, text: `reply ${key}`, key, ...(mode !== undefined ? { mode } : {}) };
+    assert.deepEqual(await t.h.call("channel.reply", r), { ok: true });
+  }
+  assert.deepEqual(t.google.sent.map((s) => [s.thread, s.text]), [["spaces/AAA/threads/t1", "reply 1"], ["spaces/AAA/threads/t1", "reply 2"]]);
+  assert.deepEqual(t.h.oauthCalls, [{ slot: "CHAT_KEY", scope: SCOPE }, { slot: "CHAT_KEY", scope: SCOPE }]);
+});
+
+test("a binding with no CHAT_KEY of its own posts with the install form's BOT_KEY; with neither it's vendor_error", async () => {
+  const t = await started({ slots: ["BOT_KEY"] });
+  const b = await paired(t);
+  await t.send(b, t.google.event());
+  assert.deepEqual(await t.h.reply(b.bindingRef, { text: "from the form's key" }), { ok: true });
+  assert.deepEqual(t.google.sent.map((s) => s.text), ["from the form's key"]);
+  assert.deepEqual(t.h.oauthCalls, [{ slot: "CHAT_KEY", scope: SCOPE }, { slot: "BOT_KEY", scope: SCOPE }]);
+  const none = await started({ slots: [] });
+  const c = await paired(none);
+  await none.send(c, none.google.event());
+  assert.deepEqual(await none.h.reply(c.bindingRef, { text: "x" }), { error: { code: "vendor_error" } });
+  assert.deepEqual(none.h.oauthCalls.map((o) => o.slot), ["CHAT_KEY", "BOT_KEY"]);
+  assert.equal(none.google.sent.length, 0);
+});
+
+test("cloud.call missing is vendor_error; and until the SDK passes the reply's mode (Q162), every reply is own mode", async () => {
+  await assert.rejects(cloudTransport({}).call({ method: "POST", path: "spaces/AAA/messages" }), (err) => err.code === "vendor_error" && err.data.message === "this Orcie has no cloud.call");
+  // The SDK builds onReply's msg from a fixed list of fields, so a `mode` on the wire doesn't reach the plugin yet. When Q162
+  // adds it, this reply goes through cloud.call instead and this test must change with it.
+  const t = await started();
+  const b = await paired(t);
+  await t.send(b, t.google.event());
+  const r = { bindingRef: b.bindingRef, group: b.group, threadRef: t.h.deliveries[0].thread, text: "x", key: "1", mode: "cloud" };
+  assert.deepEqual(await t.h.call("channel.reply", r), { ok: true });
+  assert.deepEqual([t.google.sent.length, t.h.oauthCalls.map((o) => o.slot)], [1, ["CHAT_KEY"]]);
+});
+
+test("cloud mode makes Google's calls through cloud.call (the path under the space and the query); a file upload is refused", async () => {
+  const calls = [];
+  const orcie = { cloud: { call: async (req) => { calls.push(req); return { status: 200, headers: {}, body: "{}" }; } } };
+  const send = cloudTransport(orcie);
+  assert.equal((await send.call({ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" })).status, 200);
+  await assert.rejects(send.upload("spaces/AAA", { name: "a.txt", fileRef: "fr_1" }), (err) => err.code === "vendor_error" && err.data.message === "cloud.call can't upload a file yet");
+  assert.deepEqual(calls, [{ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" }]);
+  assert.ok(!JSON.stringify(calls).includes("authorization"), "the cloud holds the shared app's token, not the plugin");
+});
+
+test("a cloud.call refusal is rate_limited or vendor_error to Orcie", async () => {
+  for (const [code, want] of [["rate_limited", "rate_limited"], ["path_not_allowed", "vendor_error"], ["not_shared", "vendor_error"], [undefined, "vendor_error"]]) {
+    const send = cloudTransport({ cloud: { call: async () => ({ error: code !== undefined ? { code } : {} }) } });
+    await assert.rejects(send.call({ method: "POST", path: "spaces/AAA/messages" }), (err) => err.code === want && err.data.message === `cloud.call refused: ${code}`, String(code));
+  }
 });
