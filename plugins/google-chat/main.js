@@ -15,7 +15,8 @@
 //      fetched only when Orcie asks with `channel.file_get` (attachments.get, then the media download into Orcie's `saveTo` slot).
 //      A binding in shared mode fetches it through `cloud.call` instead (step 6).
 //      The agent's files arrive with `channel.reply`: each is uploaded (attachments.upload, from Orcie's `fileRef`), then one
-//      message with the text and every uploaded file goes into the thread.
+//      message with the text and every uploaded file goes into the thread. In shared mode the upload is a `cloud.call` with
+//      `upload.fileRef` (Q164, orcie#2087).
 //   5. When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space.
 //   6. Shared mode (d2038 §6 [automapal-orcie-be]): the install form's `mode` setting picks the owner's own Chat app (steps 1-3)
 //      or the Orcie app. A reply for a binding in the Orcie-app mode (`msg.mode === "cloud"` on channel.reply) keeps the same
@@ -246,23 +247,35 @@ async function ownTransport(orcie) {
 /**
  * Shared mode: `cloud.call {method, path, query?, body?}` (orcie#2072). Core signs it and pins the binding's space; the cloud
  * checks the path against its allow list and makes the call with the shared app. A refusal (`{error:{code}}`) is rate_limited or
- * vendor_error to Orcie, like Google's own answers. cloud.call takes a JSON body only (`media` asks for a base64 answer), so an
- * agent's file can't be uploaded in shared mode yet: each file is reported as vendor_error and the text still goes.
+ * vendor_error to Orcie, like Google's own answers.
+ *
+ * Q164 (orcie#2087) [automapal-orcie-be-4]: an agent's file goes up as `cloud.call {POST <space>/attachments:upload, body:
+ * {filename}, upload: {content_type, fileRef}}`. Core reads the reply's fileRef itself (the plugin never holds the bytes) and the
+ * cloud sends the body as the upload's metadata. A file's own refusal (too_large, revoked, rate_limited) is kept for Orcie.
  */
+const UPLOAD_CODES = ["rate_limited", "too_large", "revoked"];
+/** A content type as the cloud takes it (`type/subtype`, no parameters), else application/octet-stream. */
+function bareType(ct) {
+  const t = typeof ct === "string" ? ct.split(";")[0].trim() : "";
+  return /^[\w.+-]+\/[\w.+-]+$/.test(t) && t.length <= 200 ? t : "application/octet-stream";
+}
 function cloudTransport(orcie) {
   const cloud = typeof orcie.cloud?.call === "function" ? orcie.cloud : undefined;
-  const call = async (req) => {
+  const call = async (req, kept = ["rate_limited"]) => {
     if (cloud === undefined) throw new PluginError("vendor_error", { message: "this Orcie has no cloud.call" });
     const res = await cloud.call(req);
     if (res !== null && typeof res === "object" && "error" in res) {
       const code = res.error?.code;
-      throw new PluginError(code === "rate_limited" ? "rate_limited" : "vendor_error", { message: `cloud.call refused: ${code}` });
+      throw new PluginError(kept.includes(code) ? code : "vendor_error", { message: `cloud.call refused: ${code}` });
     }
     return res;
   };
   return {
     call: ({ method, path, query, body }) => call({ method, path, ...(query !== undefined ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
-    upload: async () => { throw new PluginError("vendor_error", { message: "cloud.call can't upload a file yet" }); },
+    upload: (group, file) => call({
+      method: "POST", path: `${group}/attachments:upload`, body: JSON.stringify({ filename: file.name }),
+      upload: { content_type: bareType(file.contentType), fileRef: file.fileRef },
+    }, UPLOAD_CODES),
   };
 }
 
