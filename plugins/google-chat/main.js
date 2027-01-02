@@ -202,9 +202,10 @@ async function ownTransport(orcie) {
 }
 
 /**
- * Shared mode: `cloud.call {method, path, query?, body?, media?}`. Core signs it and pins the binding's space; the cloud checks
- * the path against its allow list and makes the call with the shared app. A refusal (`{error:{code}}`) is rate_limited or
- * vendor_error to Orcie, like Google's own answers.
+ * Shared mode: `cloud.call {method, path, query?, body?}` (orcie#2072). Core signs it and pins the binding's space; the cloud
+ * checks the path against its allow list and makes the call with the shared app. A refusal (`{error:{code}}`) is rate_limited or
+ * vendor_error to Orcie, like Google's own answers. cloud.call takes a JSON body only (`media` asks for a base64 answer), so an
+ * agent's file can't be uploaded in shared mode yet: the reply fails before any call rather than sending the text alone.
  */
 function cloudTransport(orcie) {
   const cloud = typeof orcie.cloud?.call === "function" ? orcie.cloud : undefined;
@@ -219,10 +220,7 @@ function cloudTransport(orcie) {
   };
   return {
     call: ({ method, path, query, body }) => call({ method, path, ...(query !== undefined ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
-    upload: (group, file) => call({
-      method: "POST", path: `${group}/attachments:upload`, body: JSON.stringify({ filename: file.name }),
-      media: { fileRef: file.fileRef, filename: file.name },
-    }),
+    upload: async () => { throw new PluginError("vendor_error", { message: "cloud.call can't upload a file yet" }); },
   };
 }
 

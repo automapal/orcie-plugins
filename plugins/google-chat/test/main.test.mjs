@@ -423,21 +423,18 @@ test("cloud.call missing is vendor_error; and until the SDK passes the reply's m
   assert.deepEqual([t.google.sent.length, t.h.oauthCalls.map((o) => o.slot)], [1, ["CHAT_KEY"]]);
 });
 
-test("cloud mode makes Google's calls through cloud.call: the path under the space, the query, and the file by ref", async () => {
+test("cloud mode makes Google's calls through cloud.call (the path under the space and the query); a file upload is refused", async () => {
   const calls = [];
   const orcie = { cloud: { call: async (req) => { calls.push(req); return { status: 200, headers: {}, body: "{}" }; } } };
   const send = cloudTransport(orcie);
   assert.equal((await send.call({ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" })).status, 200);
-  await send.upload("spaces/AAA", { name: "a.txt", fileRef: "fr_1" });
-  assert.deepEqual(calls, [
-    { method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" },
-    { method: "POST", path: "spaces/AAA/attachments:upload", body: JSON.stringify({ filename: "a.txt" }), media: { fileRef: "fr_1", filename: "a.txt" } },
-  ]);
+  await assert.rejects(send.upload("spaces/AAA", { name: "a.txt", fileRef: "fr_1" }), (err) => err.code === "vendor_error" && err.data.message === "cloud.call can't upload a file yet");
+  assert.deepEqual(calls, [{ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" }]);
   assert.ok(!JSON.stringify(calls).includes("authorization"), "the cloud holds the shared app's token, not the plugin");
 });
 
 test("a cloud.call refusal is rate_limited or vendor_error to Orcie", async () => {
-  for (const [code, want] of [["rate_limited", "rate_limited"], ["not_allowed", "vendor_error"], [undefined, "vendor_error"]]) {
+  for (const [code, want] of [["rate_limited", "rate_limited"], ["path_not_allowed", "vendor_error"], ["not_shared", "vendor_error"], [undefined, "vendor_error"]]) {
     const send = cloudTransport({ cloud: { call: async () => ({ error: code !== undefined ? { code } : {} }) } });
     await assert.rejects(send.call({ method: "POST", path: "spaces/AAA/messages" }), (err) => err.code === want && err.data.message === `cloud.call refused: ${code}`, String(code));
   }
