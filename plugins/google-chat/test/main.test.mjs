@@ -411,16 +411,16 @@ test("a binding with no CHAT_KEY of its own posts with the install form's BOT_KE
   assert.equal(none.google.sent.length, 0);
 });
 
-test("cloud.call missing is vendor_error; and until the SDK passes the reply's mode (Q162), every reply is own mode", async () => {
+test("cloud.call missing is vendor_error; a reply with mode cloud goes through cloud.call, never Google or a key", async () => {
   await assert.rejects(cloudTransport({}).call({ method: "POST", path: "spaces/AAA/messages" }), (err) => err.code === "vendor_error" && err.data.message === "this Orcie has no cloud.call");
-  // The SDK builds onReply's msg from a fixed list of fields, so a `mode` on the wire doesn't reach the plugin yet. When Q162
-  // adds it, this reply goes through cloud.call instead and this test must change with it.
+  // [automapal-orcie-be-3] The SDK passes the reply's mode now (orcie#2076). The harness's cloud.call answers not_shared here.
   const t = await started();
   const b = await paired(t);
   await t.send(b, t.google.event());
   const r = { bindingRef: b.bindingRef, group: b.group, threadRef: t.h.deliveries[0].thread, text: "x", key: "1", mode: "cloud" };
-  assert.deepEqual(await t.h.call("channel.reply", r), { ok: true });
-  assert.deepEqual([t.google.sent.length, t.h.oauthCalls.map((o) => o.slot)], [1, ["CHAT_KEY"]]);
+  assert.deepEqual(await t.h.call("channel.reply", r), { error: { code: "vendor_error" } });
+  assert.deepEqual(t.h.cloudCalls.map((c) => [c.method, c.path]), [["POST", "spaces/AAA/messages"]]);
+  assert.deepEqual([t.google.sent.length, t.h.oauthCalls], [0, []]);
 });
 
 test("cloud mode makes Google's calls through cloud.call (the path under the space and the query); a file upload is refused", async () => {

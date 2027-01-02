@@ -13,13 +13,17 @@
 //      with CHAT_KEY, which the plugin never sees) and posts the text into the Google thread the message came from.
 //   4. Files (d1794 §2-§6): a file someone uploads into the space is delivered as `files[]`, keyed by the attachment's name, and
 //      fetched only when Orcie asks with `channel.file_get` (attachments.get, then the media download into Orcie's `saveTo` slot).
+//      A binding in shared mode fetches it through `cloud.call` instead (step 6).
 //      The agent's files arrive with `channel.reply`: each is uploaded (attachments.upload, from Orcie's `fileRef`), then one
 //      message with the text and every uploaded file goes into the thread.
 //   5. When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space.
 //   6. Shared mode (d2038 §6 [automapal-orcie-be]): the install form's `mode` setting picks the owner's own Chat app (steps 1-3)
 //      or the Orcie app. A reply for a binding in the Orcie-app mode (`msg.mode === "cloud"` on channel.reply) keeps the same
 //      guards and message body but goes through `cloud.call`, which the cloud makes with the shared app; the plugin then holds no
-//      token at all. In own mode a binding without its own CHAT_KEY uses the install form's BOT_KEY.
+//      token at all. In own mode a binding without its own CHAT_KEY uses the install form's BOT_KEY. A file from a shared-mode
+//      space (`mode: "cloud"` on channel.file_get, Q165 [automapal-orcie-be-3]) is the media download alone, `cloud.call` with
+//      `media: true` and `saveTo`: the resource name comes from the event the plugin delivered, kept in kv, as core has no
+//      binding to scope a cloud.call to inside file_get other than the slot's own.
 //
 // Tenant: the JWT's `aud`, i.e. the Cloud project number. The plugin only decodes it, after Orcie has verified the token, so two
 // Chat apps in one space are two bindings, not a clash.
@@ -46,6 +50,12 @@ const spaceKey = (bindingRef) => `space:${bindingRef}`;
 const rootKey = (bindingRef, gthread) => `root:${bindingRef}:${gthread}`;
 // Orcie thread -> Google thread name, so the agent's answer goes back to the same Google thread.
 const gthreadKey = (bindingRef, threadRef) => `gthread:${bindingRef}:${threadRef}`;
+// Q165 [automapal-orcie-be-3]: a delivered file's key -> its media resource name, for a shared-mode file_get. An attachment name
+// is up to 512 characters and a kv key at most 256 bytes, so the key is a hash. Deleted once the file is saved.
+const mediaKey = (bindingRef, key) => `media:${createHash("sha256").update(`${bindingRef}\n${key}`).digest("hex").slice(0, 40)}`;
+// The resource names the cloud puts in a `media/` path (its allow list), with no "." or ".." segment.
+const RESOURCE = /^[A-Za-z0-9_.=+\/-]{1,512}$/;
+const isResource = (v) => typeof v === "string" && RESOURCE.test(v) && !v.split("/").some((part) => part === "" || part === "." || part === "..");
 
 const str = (v) => typeof v === "string" && v !== "";
 const id = (v) => typeof v === "string" && VENDOR_ID.test(v);
@@ -79,7 +89,9 @@ function readEvent(body) {
   if (!id(user?.name) || user.type === "BOT") return null;
   const annotations = Array.isArray(m.annotations) ? m.annotations : [];
   const mention = annotations.some((a) => a?.type === "USER_MENTION" && a.userMention?.user?.type === "BOT");
-  return { space: s, message: m, user, text: textOf(m, annotations), mention, files: filesOf(m) };
+  const files = filesOf(m);
+  // Orcie gets key, name and type; the resource name stays with the plugin (mediaKey).
+  return { space: s, message: m, user, text: textOf(m, annotations), mention, files: files.map(({ resourceName, ...f }) => f), media: files };
 }
 
 /**
@@ -105,6 +117,7 @@ function filesOf(m) {
     if (!isAttachmentName(a.name) || !a.name.startsWith(`${m.name}/attachments/`) || !str(a.attachmentDataRef?.resourceName)) continue;
     out.push({
       key: a.name,
+      resourceName: a.attachmentDataRef.resourceName,
       name: str(a.contentName) ? a.contentName.slice(0, 255) : "attachment",
       ...(str(a.contentType) && a.contentType.length <= 255 ? { contentType: a.contentType } : {}),
     });
@@ -126,10 +139,17 @@ function json(res) {
  * channel.file_get (the SDK's onFileGet): the file under `key` into Orcie's `saveRef` slot. The key must be an attachment of the
  * binding's own space; Orcie hands out only keys it was given, so anything else is refused before Google is asked.
  */
-async function fileGet({ bindingRef, key, saveRef }, orcie) {
+async function fileGet({ bindingRef, key, saveRef, mode }, orcie) {
   if (typeof bindingRef !== "string" || typeof saveRef !== "string" || !isAttachmentName(key)) throw new PluginError("bad_key");
   const space = await orcie.kv.get(spaceKey(bindingRef));
   if (typeof space !== "string" || !key.startsWith(`${space}/messages/`)) throw new PluginError("bad_key");
+  if (mode === "cloud") await cloudFileGet(bindingRef, key, saveRef, orcie);
+  else await ownFileGet(key, saveRef, orcie);
+  await orcie.kv.delete(mediaKey(bindingRef, key));
+}
+
+/** Own mode: attachments.get with the app's token, then the media download into the slot. */
+async function ownFileGet(key, saveRef, orcie) {
   const authorization = await bearer(orcie);
   // attachments.get gives the media resource name; the media download is the only call that takes it.
   const meta = await orcie.fetch({ url: `${API}/${key}`, method: "GET", headers: { authorization } });
@@ -145,6 +165,28 @@ async function fileGet({ bindingRef, key, saveRef }, orcie) {
     if (typeof status !== "number") throw err;
     throw new PluginError(failure({ status }, "not_found"), { message: `media download answered ${status}` });
   }
+}
+
+/**
+ * Shared mode (Q165 [automapal-orcie-be-3]): `cloud.call {GET media/<resource name>, media: true, saveTo}`, which core writes into
+ * the slot and answers `{status, headers, size}`. attachments.get can't go through cloud.call here (core scopes it to the slot's
+ * binding only for saveTo), so the resource name is the one the event gave. The path is the name as Google gave it: the cloud
+ * adds alt=media and does the escaping.
+ */
+async function cloudFileGet(bindingRef, key, saveRef, orcie) {
+  if (typeof orcie.cloud?.call !== "function") throw new PluginError("vendor_error", { message: "this Orcie has no cloud.call" });
+  const rn = await orcie.kv.get(mediaKey(bindingRef, key));
+  // Never delivered by this plugin, or a kv put that failed: there is nothing to download.
+  if (rn === null || rn === undefined) throw new PluginError("not_found", { message: "no media resource name for this key" });
+  if (!isResource(rn)) throw new PluginError("vendor_error", { message: "no media resource name" });
+  const res = await orcie.cloud.call({ method: "GET", path: `media/${rn}`, media: true, saveTo: saveRef });
+  if (res !== null && typeof res === "object" && "error" in res) {
+    // The slot's own refusals go back as they are; rate_limited is worth a retry; anything else is the cloud's.
+    const code = res.error?.code;
+    throw new PluginError(["save_used", "too_large", "revoked", "rate_limited"].includes(code) ? code : "vendor_error", { message: `cloud.call refused: ${code}` });
+  }
+  const failed = failure({ status: res?.status }, "not_found");
+  if (failed !== undefined) throw new PluginError(failed, { message: `media download answered ${res?.status}` });
 }
 
 /** One of the agent's files, uploaded into the space: Google's attachmentDataRef for messages.create. Throws PluginError. */
@@ -255,6 +297,18 @@ const plugin = definePlugin({
       const gthread = message.thread.name;
       // A message in an existing Google thread joins the Orcie thread its first message started; one Orcie hasn't seen starts one.
       const root = message.threadReply === true ? await orcie.kv.get(rootKey(req.bindingRef, gthread)) : null;
+      // Q165: each file's resource name, for a shared-mode file_get. Kept before delivering, as Orcie may ask for the file before
+      // deliver answers. One that can't be kept (kv_full) is only logged: that file is then not_found in shared mode, and own mode
+      // asks Google for the name anyway.
+      for (const f of e.media) {
+        if (!isResource(f.resourceName)) continue; // one the cloud would refuse: not_found in shared mode
+        try {
+          await orcie.kv.put(mediaKey(req.bindingRef, f.key), f.resourceName);
+        } catch (err) {
+          if (!(err instanceof PluginError)) throw err;
+          await orcie.log("warn", `media name not kept: ${err.code}`);
+        }
+      }
       let res;
       try {
         res = await orcie.channel.deliver({
@@ -265,7 +319,11 @@ const plugin = definePlugin({
         });
       } catch (err) {
         // A refusal (revoked, sender_blocked, too_long, empty...) is final: the same event won't do better on a retry.
-        if (err instanceof PluginError) { await orcie.log("info", `delivery refused: ${err.code}`); return ack; }
+        if (err instanceof PluginError) {
+          for (const f of e.media) await orcie.kv.delete(mediaKey(req.bindingRef, f.key));
+          await orcie.log("info", `delivery refused: ${err.code}`);
+          return ack;
+        }
         throw err;
       }
       if (root === null) await orcie.kv.put(rootKey(req.bindingRef, gthread), message.name);
@@ -318,7 +376,7 @@ const plugin = definePlugin({
       },
       onFileGet: fileGet,
       async onUnbound({ bindingRef }, orcie) {
-        // kv has no list call, so the root:/gthread: keys of this binding stay; they name Google ids only, nothing secret.
+        // kv has no list call, so the root:/gthread:/media: keys of this binding stay; they name Google ids only, nothing secret.
         await orcie.kv.delete(spaceKey(bindingRef));
       },
     },
@@ -326,6 +384,7 @@ const plugin = definePlugin({
 });
 
 module.exports = plugin;
-// For the tests: the shared-mode transport against a fake cloud.call, which the SDK harness doesn't have yet (Q162).
+// For the tests: the shared-mode reply transport and file download on their own, against a fake cloud.call.
 module.exports.cloudTransport = cloudTransport;
+module.exports.cloudFileGet = cloudFileGet;
 if (require.main === module) plugin.serve();

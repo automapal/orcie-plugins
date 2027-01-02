@@ -1,7 +1,8 @@
 // google-chat files (#1794, docs/design/d1794-channel-files.md in the Orcie repo, §2, §3, §6), against a fake Google: files people
 // attach in a bound space are delivered as `files[]` and fetched with `channel.file_get` (attachments.get, then the media download
 // into Orcie's `saveTo` slot), and the agent's files go out with `channel.reply files[]` (one upload each, then one message in the
-// thread). Run: npm test
+// thread). In a shared-mode space (#2038) the download goes through `cloud.call` with `saveTo` instead, by the resource name
+// kept in kv at event time [automapal-orcie-be-3]. Run: npm test
 //
 // The harness plays Orcie's side, as in main.test.mjs, with its #1794 file store: `h.fileGet` mints a one-use `saveRef` slot and
 // `h.reply({files})` mints `fileRef`s good for that reply only (`h.saved`, `h.uploads` show what the host took and sent). The
@@ -102,15 +103,19 @@ function fakeGoogle(jwks) {
 }
 
 /** A started plugin with space AAA paired. `delivered` is every `channel.deliver` as the plugin sent it, `files[]` included. */
-async function started({ fetch } = {}) {
+async function started({ fetch, cloudCall, refuse } = {}) {
   let google;
   const delivered = [];
   const h = pluginHarness(plugin, {
     pluginId: "google-chat", grants: { ports: manifest.ports, net: manifest.net }, now: () => T0,
     fetch: (req) => (fetch?.(req) ?? google.fetch(req)),
     oauth: () => google.issue(T0),
+    ...(cloudCall !== undefined ? { cloudCall } : {}),
     // The harness's own deliver predates #1794: it refuses a delivery with no text and drops files[]. Orcie takes both (§3.1).
+    // `refuse(method, p)` [automapal-orcie-be-3]: a code to refuse that host call with (kv_full, a refused delivery).
     answer: (method, p) => {
+      const code = refuse?.(method, p);
+      if (code) throw new PluginError(code);
       if (method !== "channel.deliver") return undefined;
       delivered.push(p);
       return p.text === "" && p.files?.length > 0 ? { seq: 100 + delivered.length, thread: "ct_files" } : undefined;
@@ -255,6 +260,92 @@ test("Orcie refusing the saveTo (used, too large, revoked) is passed back as its
   // Any other refusal on the slot (here Orcie revoking it mid-download) comes back as its code too.
   refuse = "revoked";
   assert.deepEqual(await fileGet(t, key), { error: { code: "revoked" } });
+});
+
+// Q165 (#2038) [automapal-orcie-be-3]: a file in a shared-mode space. Orcie sends `mode: "cloud"` on channel.file_get, and the plugin
+// downloads the media through `cloud.call` with `saveTo`; the cloud holds the shared app's token. There is no scope for the plain
+// attachments.get there, so the resource name is kept in kv when the message comes in, and never reaches Orcie.
+const PNG = Buffer.from("\x89PNG\r\n\x1a\nbytes", "latin1");
+/** A cloud that serves the media download, and records what it was asked. */
+function fakeCloud(answer = () => ({ status: 200, headers: { "content-type": "image/png" }, body: PNG.toString("base64url") })) {
+  const asked = [];
+  return { asked, cloudCall: (p) => { asked.push(p); return answer(p); } };
+}
+const A1 = "spaces/AAA/messages/m1/attachments/a1";
+const cloudGet = async (t, key = A1) => { const { saveRef, ...r } = await t.h.fileGet(t.b.bindingRef, key, { mode: "cloud" }); return r; };
+
+test("shared mode: channel.file_get downloads the media through cloud.call into the saveTo slot, with no token and no fetch", async () => {
+  const c = fakeCloud();
+  const t = await started({ cloudCall: c.cloudCall });
+  await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+  assert.deepEqual(t.delivered[0].files, [{ key: A1, name: "photo.png", contentType: "image/png" }], "Orcie never gets the resource name");
+  const fetches = t.h.fetches.length;
+  const oauth = t.h.oauthCalls.length;
+  const { saveRef, ...res } = await t.h.fileGet(t.b.bindingRef, A1, { mode: "cloud" });
+  assert.deepEqual(res, { ok: true });
+  assert.deepEqual(t.h.cloudCalls, [{ method: "GET", path: "media/media-a1", media: true, saveTo: saveRef }]);
+  assert.deepEqual(t.h.saved.map((x) => [x.key, x.saveRef, x.url, x.status, x.size, x.contentType]), [[A1, saveRef, "cloud:media/media-a1", 200, PNG.length, "image/png"]]);
+  assert.deepEqual([t.h.fetches.length, t.h.oauthCalls.length], [fetches, oauth]);
+  assert.equal([...t.h.kv.keys()].some((k) => k.startsWith("media:")), false, "the resource name is dropped once the file is saved");
+  // Kept until then, so a second fetch of the same key has nothing to go on.
+  assert.deepEqual(await cloudGet(t), { error: { code: "not_found" } });
+  assert.equal(t.h.cloudCalls.length, 1);
+});
+
+test("shared mode: the resource name goes raw (the cloud escapes and adds alt=media); an odd one is never kept", async () => {
+  const c = fakeCloud();
+  const t = await started({ cloudCall: c.cloudCall });
+  const odd = (id, resourceName) => ({ ...uploaded(id, `${id}.png`, "image/png"), attachmentDataRef: { resourceName } });
+  await t.send(t.google.event({ message: { attachment: [odd("a1", "ab/cd+e=f"), odd("a2", "ab/../cd"), odd("a3", "a b"), odd("a4", "x".repeat(513))] } }));
+  assert.deepEqual(await cloudGet(t), { ok: true });
+  assert.deepEqual(c.asked.map((p) => p.path), ["media/ab/cd+e=f"]);
+  for (const id of ["a2", "a3", "a4"]) assert.deepEqual(await cloudGet(t, `spaces/AAA/messages/m1/attachments/${id}`), { error: { code: "not_found" } }, id);
+  assert.equal(c.asked.length, 1);
+});
+
+test("shared mode: cloud.call's codes come back to Orcie as the file_get codes", async () => {
+  for (const [answer, want] of [
+    [{ error: { code: "too_large" } }, "too_large"], [{ error: { code: "revoked" } }, "revoked"], [{ error: { code: "rate_limited" } }, "rate_limited"],
+    [{ error: { code: "save_used" } }, "save_used"], [{ error: { code: "path_not_allowed" } }, "vendor_error"], [{ error: { code: "not_shared" } }, "vendor_error"],
+    [{ status: 404, headers: {}, body: "" }, "not_found"], [{ status: 429, headers: {}, body: "" }, "rate_limited"], [{ status: 500, headers: {}, body: "" }, "vendor_error"],
+  ]) {
+    const t = await started({ cloudCall: () => answer });
+    await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+    assert.deepEqual(await cloudGet(t), { error: { code: want } }, JSON.stringify(answer));
+    assert.deepEqual(t.h.saved, []);
+    assert.equal([...t.h.kv.keys()].filter((k) => k.startsWith("media:")).length, 1, "a failed fetch keeps the name for Orcie's retry");
+  }
+});
+
+test("shared mode: a key from another space is bad_key and no cloud.call; an Orcie with no cloud.call is vendor_error", async () => {
+  const c = fakeCloud();
+  const t = await started({ cloudCall: c.cloudCall });
+  await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+  assert.deepEqual(await cloudGet(t, "spaces/BBB/messages/m1/attachments/a1"), { error: { code: "bad_key" } });
+  assert.deepEqual(t.h.cloudCalls, []);
+  await assert.rejects(plugin.cloudFileGet("b", A1, "s", { kv: { get: async () => "media-a1" } }), (err) => err.code === "vendor_error" && err.data.message === "this Orcie has no cloud.call");
+});
+
+test("shared mode: a refused delivery drops the names it kept; a full kv is logged and the message still goes", async () => {
+  let refuseDeliver = true;
+  const t = await started({ cloudCall: fakeCloud().cloudCall, refuse: (m) => (m === "channel.deliver" && refuseDeliver ? "rate_limited" : undefined) });
+  await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+  assert.equal([...t.h.kv.keys()].some((k) => k.startsWith("media:")), false);
+  assert.ok(t.h.logs.some((l) => l.text === "delivery refused: rate_limited"));
+  refuseDeliver = false;
+  const full = await started({ cloudCall: fakeCloud().cloudCall, refuse: (m, p) => (m === "kv.put" && String(p.key).startsWith("media:") ? "kv_full" : undefined) });
+  await full.send(full.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+  assert.equal(full.delivered.length, 1);
+  assert.deepEqual(full.h.logs.map((l) => [l.level, l.text]), [["warn", "media name not kept: kv_full"]]);
+  assert.deepEqual(await cloudGet(full), { error: { code: "not_found" } });
+});
+
+test("own mode still reads the attachment and keeps no name after the save", async () => {
+  const t = await started();
+  await t.send(t.google.event({ message: { attachment: [uploaded("a1", "photo.png", "image/png")] } }));
+  assert.equal([...t.h.kv.keys()].filter((k) => k.startsWith("media:")).length, 1);
+  assert.deepEqual(await fileGet(t, A1), { ok: true });
+  assert.deepEqual([t.h.cloudCalls, [...t.h.kv.keys()].filter((k) => k.startsWith("media:"))], [[], []]);
 });
 
 test("a reply with files uploads each one, then posts one message with all of them in the thread", async () => {
