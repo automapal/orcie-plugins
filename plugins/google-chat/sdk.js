@@ -1,7 +1,7 @@
 // A copy of the Orcie plugin SDK runtime (@orcie/plugin-sdk definePlugin, PluginError, findPairingCode), bundled so the package
-// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (main f76dc563d) with:
+// runs with nothing installed. Built from automapal/orcie packages/plugin-sdk/src/runtime.ts (orcie#2076 @f2657d87, on main) with:
 //   esbuild packages/plugin-sdk/src/runtime.ts --bundle --platform=node --target=node20 --format=cjs --outfile=sdk.js
-// No hand edits. Replace the file with `require("@orcie/plugin-sdk")` once the SDK is published (plugin-host.md §10.1). [automapal-orcie-frontend]
+// No hand edits. Replace the file with `require("@orcie/plugin-sdk")` once the SDK is published (plugin-host.md §10.1). [automapal-orcie-frontend] [automapal-orcie-be-3]
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -297,7 +297,7 @@ var SELF_EDIT_FIELD_MAX = { instructions: PROFILE_LIMITS.instructions, skills: P
 // packages/contract/dist/src/plugins.js
 var PLUGIN_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 var PLUGIN_PORT_ID = PLUGIN_ID;
-var PLUGIN_API_VERSION = "1.1.0";
+var PLUGIN_API_VERSION = "1.2.0";
 var PLUGIN_SIGNIN_CHECK_REASONS = ["unknown", "disabled", "revoked"];
 var PLUGIN_LIMITS = {
   /** §7: the package's files together, unpacked. */
@@ -453,6 +453,7 @@ var PLUGIN_CHANNEL_PAIR_CODE = /^orcie-[0-9A-HJKMNP-TV-Z]{8}$/;
 var PLUGIN_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var PLUGIN_TOOL_ERROR_CODE = /^[a-z0-9_]{1,32}$/;
 var PLUGIN_HOOK_PATH = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var PLUGIN_CLOUD_CALL_LIMITS = { perMinute: 60, mediaBytesPerDay: 50 * 1024 * 1024, bodyBytes: 1024 * 1024, mediaBytes: 10 * 1024 * 1024, pathChars: 512, queryKeys: 16 };
 
 // packages/plugin-sdk/src/schema.ts
 var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -682,7 +683,8 @@ function definePlugin(def) {
           if ("error" in r) throw new PluginError(r.error.code);
           return `Bearer ${r.accessToken}`;
         }
-      }
+      },
+      cloud: { call: (p) => call("cloud.call", p) }
     };
     function channelDef(id) {
       return id !== void 0 && def.channels !== void 0 && Object.hasOwn(def.channels, id) ? def.channels[id] : void 0;
@@ -719,7 +721,8 @@ function definePlugin(def) {
         threadRef: p.threadRef,
         text: String(p.text).slice(0, PLUGIN_CHAT_CHANNEL_LIMITS.replyTextChars),
         key: p.key,
-        files: Array.isArray(p.files) ? p.files : []
+        files: Array.isArray(p.files) ? p.files : [],
+        mode: p.mode === "cloud" ? "cloud" : "own"
       };
       let given;
       try {
@@ -765,7 +768,8 @@ function definePlugin(def) {
         ...b.tenant !== void 0 ? { tenant: b.tenant } : {},
         ...b.groupLabel !== void 0 ? { groupLabel: b.groupLabel } : {},
         key: String(p.key),
-        saveRef: String(p.saveRef)
+        saveRef: String(p.saveRef),
+        mode: p.mode === "cloud" ? "cloud" : "own"
       };
       try {
         await entry.onFileGet(req, orcie);
