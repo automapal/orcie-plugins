@@ -47,7 +47,7 @@ Not yet checked against the real Google Chat API (the tests use a fake Google):
 - **Network:** the plugin talks only to `chat.googleapis.com`. Orcie itself fetches Google's keys and the token, so those hosts aren't in `net`.
 - **Hook:** `events` is the channel's hook. It answers only through a binding's own URL, and a direct call is a 404.
 - **Install form (d2038 §6.2):** `mode` picks **Orcie app** (`cloud`, only when this Orcie is linked to the cloud) or **My own Chat app** (`own`). Own mode asks for the project number and the service account key once, as `BOT_KEY`. A binding with its own `CHAT_KEY` uses that key; one without it uses `BOT_KEY`.
-- **Orcie app mode (not live yet):** the reply goes through `cloud.call` with the shared app, and the plugin holds no token. It needs core's `cloud.call` and the reply's `mode` from the SDK (Q162). Until then every reply takes the own-mode path.
+- **Orcie app mode (not live yet):** the reply goes through `cloud.call` with the shared app, and the plugin holds no token. It needs core's `cloud.call` and the reply's `mode` from the SDK (Q162). Until then every reply takes the own-mode path. `cloud.call` takes a JSON body only, so in this mode the agent's files can't be uploaded yet: each file is reported as `vendor_error` and the text still goes.
 
 ## Limits
 

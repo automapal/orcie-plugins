@@ -47,7 +47,7 @@ Google 在每次调用里用 `Authorization: Bearer ...` 中的 JWT 签名。插
 - **网络：** 插件只访问 `chat.googleapis.com`。Google 的公钥和令牌由 Orcie 自己获取，所以这些主机不在 `net` 中。
 - **钩子：** `events` 是该渠道的钩子。它只通过绑定自己的 URL 响应，直接调用返回 404。
 - **安装表单（d2038 §6.2）：** `mode` 可选 **Orcie 应用**（`cloud`，仅当这个 Orcie 已连接云端时可用）或 **我自己的 Chat 应用**（`own`）。自有模式会在表单中一次性填写项目编号和服务账号密钥（`BOT_KEY`）。有自己 `CHAT_KEY` 的绑定使用该密钥，没有的则使用 `BOT_KEY`。
-- **Orcie 应用模式（尚未上线）：** 回复通过 `cloud.call` 由共享应用发出，插件不持有任何令牌。这需要核心的 `cloud.call`，以及 SDK 在回复中传入 `mode`（Q162）。在此之前，所有回复都走自有模式。
+- **Orcie 应用模式（尚未上线）：** 回复通过 `cloud.call` 由共享应用发出，插件不持有任何令牌。这需要核心的 `cloud.call`，以及 SDK 在回复中传入 `mode`（Q162）。在此之前，所有回复都走自有模式。`cloud.call` 只接受 JSON 请求体，所以在此模式下智能体的文件暂时无法上传：每个文件都报告为 `vendor_error`，文本照常发出。
 
 ## 限制
 
