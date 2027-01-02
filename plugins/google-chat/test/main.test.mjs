@@ -423,13 +423,19 @@ test("cloud.call missing is vendor_error; a reply with mode cloud goes through c
   assert.deepEqual([t.google.sent.length, t.h.oauthCalls], [0, []]);
 });
 
-test("cloud mode makes Google's calls through cloud.call (the path under the space and the query); a file upload is refused", async () => {
+test("cloud mode makes Google's calls through cloud.call (the path under the space and the query); a file goes up by its fileRef", async () => {
   const calls = [];
   const orcie = { cloud: { call: async (req) => { calls.push(req); return { status: 200, headers: {}, body: "{}" }; } } };
   const send = cloudTransport(orcie);
   assert.equal((await send.call({ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" })).status, 200);
-  await assert.rejects(send.upload("spaces/AAA", { name: "a.txt", fileRef: "fr_1" }), (err) => err.code === "vendor_error" && err.data.message === "cloud.call can't upload a file yet");
-  assert.deepEqual(calls, [{ method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" }]);
+  // [automapal-orcie-be-4] Q164: the fileRef, never bytes; a content type with parameters (or none) becomes one the cloud takes.
+  await send.upload("spaces/AAA", { name: "a.txt", fileRef: "fr_1", contentType: "text/plain; charset=utf-8" });
+  await send.upload("spaces/AAA", { name: "b", fileRef: "fr_2" });
+  assert.deepEqual(calls, [
+    { method: "POST", path: "spaces/AAA/messages", query: { messageId: "client-1" }, body: "{}" },
+    { method: "POST", path: "spaces/AAA/attachments:upload", body: JSON.stringify({ filename: "a.txt" }), upload: { content_type: "text/plain", fileRef: "fr_1" } },
+    { method: "POST", path: "spaces/AAA/attachments:upload", body: JSON.stringify({ filename: "b" }), upload: { content_type: "application/octet-stream", fileRef: "fr_2" } },
+  ]);
   assert.ok(!JSON.stringify(calls).includes("authorization"), "the cloud holds the shared app's token, not the plugin");
 });
 

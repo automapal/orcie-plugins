@@ -443,6 +443,53 @@ test("a reply without files answers as before, with no files[]", async () => {
   assert.equal(t.google.uploads.length, 0);
 });
 
+// Q164 (RULING #9425, orcie#2087) [automapal-orcie-be-4]: a reply with files in a shared-mode space. Each file goes up through
+// `cloud.call` with `upload.fileRef` (Orcie reads the bytes, the plugin never has them), then the message names every upload.
+/** A cloud that answers uploads with an attachmentDataRef, or refuses the file named in `refuse` with that code. */
+function uploadCloud(refuse = {}) {
+  let n = 0;
+  return (p) => {
+    if (p.upload) {
+      const name = JSON.parse(p.body).filename;
+      if (refuse[name]) return { error: { code: refuse[name] } }; // core's refusal, as cloud-call.ts answers it
+      return { status: 200, headers: {}, body: JSON.stringify({ attachmentDataRef: { resourceName: `up-${++n}` } }) };
+    }
+    return { status: 200, headers: {}, body: JSON.stringify({ name: "spaces/AAA/messages/r1" }) };
+  };
+}
+
+test("shared mode: each file goes up by its fileRef through cloud.call, then one message names them; no fetch, no token", async () => {
+  const t = await started({ cloudCall: uploadCloud() });
+  const threadRef = await threadOf(t);
+  const fetches = t.h.fetches.length;
+  const oauth = t.h.oauthCalls.length;
+  const res = await t.h.reply(t.b.bindingRef, { text: "Here you go.", thread: threadRef, files: [outFile("a.pdf"), outFile("b.png", "image/png; q=1")], mode: "cloud" });
+  assert.deepEqual(res, { ok: true, files: [{ ok: true }, { ok: true }] });
+  const refs = t.h.toPlugin.findLast((m) => m.method === "channel.reply").params.files.map((f) => f.fileRef);
+  const [ua, ub, post] = t.h.cloudCalls;
+  assert.deepEqual([ua, ub], [
+    { method: "POST", path: "spaces/AAA/attachments:upload", body: '{"filename":"a.pdf"}', upload: { content_type: "application/pdf", fileRef: refs[0] } },
+    { method: "POST", path: "spaces/AAA/attachments:upload", body: '{"filename":"b.png"}', upload: { content_type: "image/png", fileRef: refs[1] } },
+  ]);
+  assert.ok(!JSON.stringify(t.h.cloudCalls).includes("bytes of"), "the plugin never sends the file's bytes");
+  assert.deepEqual([post.method, post.path], ["POST", "spaces/AAA/messages"]);
+  assert.deepEqual(JSON.parse(post.body).attachment, [{ attachmentDataRef: { resourceName: "up-1" } }, { attachmentDataRef: { resourceName: "up-2" } }]);
+  assert.equal(t.h.cloudCalls.length, 3);
+  assert.deepEqual([t.h.fetches.length, t.h.oauthCalls.length], [fetches, oauth]);
+});
+
+test("shared mode: a refused upload is that file's code (too_large, revoked, rate_limited kept; others vendor_error), and the text still goes", async () => {
+  const t = await started({ cloudCall: uploadCloud({ "big.pdf": "too_large", "gone.pdf": "revoked", "busy.pdf": "rate_limited", "odd.pdf": "file_scope" }) });
+  const threadRef = await threadOf(t);
+  const files = ["big.pdf", "gone.pdf", "busy.pdf", "odd.pdf", "ok.pdf"].map((n) => outFile(n));
+  const res = await t.h.reply(t.b.bindingRef, { text: "Some of these.", thread: threadRef, files, mode: "cloud" });
+  assert.deepEqual(res.files, [{ error: "too_large" }, { error: "revoked" }, { error: "rate_limited" }, { error: "vendor_error" }, { ok: true }]);
+  const post = t.h.cloudCalls.at(-1);
+  assert.equal(post.path, "spaces/AAA/messages");
+  assert.equal(JSON.parse(post.body).text, "Some of these.");
+  assert.deepEqual(JSON.parse(post.body).attachment, [{ attachmentDataRef: { resourceName: "up-1" } }]);
+});
+
 test("the plugin's stdio serve() answers channel.file_get too", async () => {
   const input = new PassThrough();
   const output = new PassThrough();
