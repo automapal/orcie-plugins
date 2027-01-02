@@ -13,6 +13,7 @@
         "id": "spaces",
         "label": "Google Chat spaces",
         "hook": "events",
+        "cloud": "google",
         "jwt": {
           "issuer": "chat@system.gserviceaccount.com",
           "jwksUrl": "https://www.googleapis.com/service_accounts/v1/jwk/chat@system.gserviceaccount.com"
@@ -26,5 +27,15 @@
     ]
   },
   "oauth": { "tokenUrl": "https://oauth2.googleapis.com/token", "scopes": ["https://www.googleapis.com/auth/chat.bot"] },
-  "net": ["chat.googleapis.com"]
+  "net": ["chat.googleapis.com"],
+  "secrets": [{ "name": "BOT_KEY", "label": "Chat app service account key, for every space", "key": "rs256" }],
+  "settings": [
+    { "id": "mode", "type": "choice", "label": "How Chat reaches this Orcie",
+      "options": [
+        { "value": "cloud", "label": "Orcie app (recommended)", "needs": "cloud",
+          "notice": "Messages pass through Orcie's cloud on their way here. The cloud doesn't keep them." },
+        { "value": "own", "label": "My own Chat app (advanced)" } ] },
+    { "id": "audience", "type": "audience", "label": "Project number", "when": { "mode": "own" } },
+    { "id": "key", "type": "secret", "slot": "BOT_KEY", "label": "Service-account key", "when": { "mode": "own" } }
+  ]
 }

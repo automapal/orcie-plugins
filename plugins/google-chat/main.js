@@ -16,6 +16,10 @@
 //      The agent's files arrive with `channel.reply`: each is uploaded (attachments.upload, from Orcie's `fileRef`), then one
 //      message with the text and every uploaded file goes into the thread.
 //   5. When the owner revokes the binding, `channel.unbound` arrives and the plugin forgets the space.
+//   6. Shared mode (d2038 §6 [automapal-orcie-be]): the install form's `mode` setting picks the owner's own Chat app (steps 1-3)
+//      or the Orcie app. A reply for a binding in the Orcie-app mode (`msg.mode === "cloud"` on channel.reply) keeps the same
+//      guards and message body but goes through `cloud.call`, which the cloud makes with the shared app; the plugin then holds no
+//      token at all. In own mode a binding without its own CHAT_KEY uses the install form's BOT_KEY.
 //
 // Tenant: the JWT's `aud`, i.e. the Cloud project number. The plugin only decodes it, after Orcie has verified the token, so two
 // Chat apps in one space are two bindings, not a clash.
@@ -144,13 +148,8 @@ async function fileGet({ bindingRef, key, saveRef }, orcie) {
 }
 
 /** One of the agent's files, uploaded into the space: Google's attachmentDataRef for messages.create. Throws PluginError. */
-async function upload(group, file, authorization, orcie) {
-  const res = await orcie.fetch({
-    url: `${UPLOAD_API}/${group}/attachments:upload?uploadType=multipart`,
-    method: "POST",
-    headers: { authorization },
-    multipart: [{ name: "metadata", value: JSON.stringify({ filename: file.name }) }, orcie.channel.filePart("file", file)],
-  });
+async function upload(group, file, send, orcie) {
+  const res = await send.upload(group, file, orcie);
   const failed = failure(res);
   if (failed !== undefined) throw new PluginError(failed, { message: `attachments.upload answered ${res.status}` });
   const ref = json(res)?.attachmentDataRef;
@@ -158,10 +157,18 @@ async function upload(group, file, authorization, orcie) {
   return ref;
 }
 
-/** The Chat API's Authorization value, from Orcie: the plugin never holds CHAT_KEY. */
+/**
+ * The Chat API's Authorization value, from Orcie: the plugin never holds CHAT_KEY. A binding with no key of its own (paired after
+ * the owner filled the install form, d2038 §6.2) uses the install's BOT_KEY; one that has CHAT_KEY asks for nothing else.
+ */
 async function bearer(orcie) {
   try {
-    return await orcie.oauth.bearer({ slot: "CHAT_KEY", scope: SCOPE });
+    try {
+      return await orcie.oauth.bearer({ slot: "CHAT_KEY", scope: SCOPE });
+    } catch (err) {
+      if (!(err instanceof PluginError) || err.code !== "no_secret") throw err;
+      return await orcie.oauth.bearer({ slot: "BOT_KEY", scope: SCOPE });
+    }
   } catch (err) {
     if (err instanceof PluginError) {
       // rate_limited is worth a retry; anything else (no_secret, token_refused, bad_key...) is the key or Google's token endpoint.
@@ -170,6 +177,56 @@ async function bearer(orcie) {
     throw err;
   }
 }
+
+/**
+ * The reply's transport (d2038 §6.1): the one thing that differs between the modes. Both take a call as Google's API names it
+ * (method, a path under the space, a query) and answer `{status, body}`, so the guards and the message around them are shared.
+ * Own mode is the §14 path as before: Orcie's token for the app's key, and `fetch`.
+ */
+async function ownTransport(orcie) {
+  const authorization = await bearer(orcie);
+  return {
+    call: ({ method, path, query, body }) => orcie.fetch({
+      url: `${API}/${path}${query !== undefined ? `?${new URLSearchParams(query)}` : ""}`,
+      method,
+      headers: { authorization, ...(body !== undefined ? { "content-type": "application/json; charset=utf-8" } : {}) },
+      ...(body !== undefined ? { body } : {}),
+    }),
+    upload: (group, file) => orcie.fetch({
+      url: `${UPLOAD_API}/${group}/attachments:upload?uploadType=multipart`,
+      method: "POST",
+      headers: { authorization },
+      multipart: [{ name: "metadata", value: JSON.stringify({ filename: file.name }) }, orcie.channel.filePart("file", file)],
+    }),
+  };
+}
+
+/**
+ * Shared mode: `cloud.call {method, path, query?, body?, media?}`. Core signs it and pins the binding's space; the cloud checks
+ * the path against its allow list and makes the call with the shared app. A refusal (`{error:{code}}`) is rate_limited or
+ * vendor_error to Orcie, like Google's own answers.
+ */
+function cloudTransport(orcie) {
+  const cloud = typeof orcie.cloud?.call === "function" ? orcie.cloud : undefined;
+  const call = async (req) => {
+    if (cloud === undefined) throw new PluginError("vendor_error", { message: "this Orcie has no cloud.call" });
+    const res = await cloud.call(req);
+    if (res !== null && typeof res === "object" && "error" in res) {
+      const code = res.error?.code;
+      throw new PluginError(code === "rate_limited" ? "rate_limited" : "vendor_error", { message: `cloud.call refused: ${code}` });
+    }
+    return res;
+  };
+  return {
+    call: ({ method, path, query, body }) => call({ method, path, ...(query !== undefined ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
+    upload: (group, file) => call({
+      method: "POST", path: `${group}/attachments:upload`, body: JSON.stringify({ filename: file.name }),
+      media: { fileRef: file.fileRef, filename: file.name },
+    }),
+  };
+}
+
+const transport = (mode, orcie) => (mode === "cloud" ? cloudTransport(orcie) : ownTransport(orcie));
 
 const plugin = definePlugin({
   hooks: {
@@ -226,14 +283,14 @@ const plugin = definePlugin({
       async onReply(msg, orcie) {
         if (!SPACE_NAME.test(msg.group)) throw new PluginError("vendor_error", { message: "not a Google Chat space" });
         const gthread = await orcie.kv.get(gthreadKey(msg.bindingRef, msg.threadRef));
-        const authorization = await bearer(orcie);
+        const send = await transport(msg.mode, orcie);
         // The agent's files go up one by one; one that fails is reported on its own and the rest still go (d1794 §4). The results
         // go back to Orcie as onReply's `files`, one per file in msg.files order.
         const attachment = [];
         const results = [];
         for (const file of msg.files) {
           try {
-            attachment.push({ attachmentDataRef: await upload(msg.group, file, authorization, orcie) });
+            attachment.push({ attachmentDataRef: await upload(msg.group, file, send, orcie) });
             results.push({ ok: true });
           } catch (err) {
             if (!(err instanceof PluginError)) throw err;
@@ -246,11 +303,10 @@ const plugin = definePlugin({
         // messageId makes a retried reply one message: Google answers 409 for an id it already has. Orcie's key is the post's seq,
         // which repeats across threads, so the id hashes it with the binding and thread ("client-" + 56 hex, Google's 63 maximum).
         const messageId = `client-${createHash("sha256").update(`${msg.bindingRef}\n${msg.threadRef}\n${msg.key}`).digest("hex").slice(0, 56)}`;
-        const query = `messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD&messageId=${messageId}`;
-        const res = await orcie.fetch({
-          url: `${API}/${msg.group}/messages?${query}`,
+        const res = await send.call({
           method: "POST",
-          headers: { authorization, "content-type": "application/json; charset=utf-8" },
+          path: `${msg.group}/messages`,
+          query: { messageReplyOption: "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD", messageId },
           body: JSON.stringify({
             ...(msg.text !== "" ? { text: msg.text } : {}),
             ...(gthread !== null ? { thread: { name: gthread } } : {}),
@@ -272,4 +328,6 @@ const plugin = definePlugin({
 });
 
 module.exports = plugin;
+// For the tests: the shared-mode transport against a fake cloud.call, which the SDK harness doesn't have yet (Q162).
+module.exports.cloudTransport = cloudTransport;
 if (require.main === module) plugin.serve();

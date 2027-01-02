@@ -46,6 +46,8 @@ Not yet checked against the real Google Chat API (the tests use a fake Google):
 - **Secrets:** `CHAT_AUD` is the project number Orcie checks `aud` against. `CHAT_KEY` is the service account key: Orcie signs in to Google with it (§14.3) and caches the token while more than a minute is left. The plugin never sees the key, only the token.
 - **Network:** the plugin talks only to `chat.googleapis.com`. Orcie itself fetches Google's keys and the token, so those hosts aren't in `net`.
 - **Hook:** `events` is the channel's hook. It answers only through a binding's own URL, and a direct call is a 404.
+- **Install form (d2038 §6.2):** `mode` picks **Orcie app** (`cloud`, only when this Orcie is linked to the cloud) or **My own Chat app** (`own`). Own mode asks for the project number and the service account key once, as `BOT_KEY`. A binding with its own `CHAT_KEY` uses that key; one without it uses `BOT_KEY`.
+- **Orcie app mode (not live yet):** the reply goes through `cloud.call` with the shared app, and the plugin holds no token. It needs core's `cloud.call` and the reply's `mode` from the SDK (Q162). Until then every reply takes the own-mode path.
 
 ## Limits
 
